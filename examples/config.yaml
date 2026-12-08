@@ -1,0 +1,81 @@
+# cvescan yapılandırma örneği
+organization: "Örnek Kurum A.Ş."
+signature: "Bilgi Güvenliği / SOME Ekibi"
+data_dir: ".cvescan"            # bildirim geçmişi (sqlite) ve önbellek
+
+nvd:
+  api_key_env: NVD_API_KEY       # anahtarı ortam değişkeninden okur
+  date_field: lastMod            # lastMod: yeni + güncellenen (NVD'nin sonradan CPE eklediği kayıtlar da yakalanır) | pub: yalnız yeni yayımlanan
+
+smtp:
+  host: smtp.kurum.local
+  port: 587
+  starttls: true
+  username: cvescan@kurum.local
+  password_env: CVESCAN_SMTP_PASSWORD   # şifre config'e yazılmaz
+  from: "CVE Tarama <cvescan@kurum.local>"
+
+notify:
+  renotify_days: 14              # kapatılmayan bulgular için hatırlatma aralığı
+  subject_prefix: "[Zafiyet Bildirimi]"
+
+# Ekipler: envanterdeki 'team' sütunu bu anahtarlardan biri olabilir
+teams:
+  sistem:
+    name: "Sistem Yönetimi Ekibi"
+    emails: [sistem@kurum.local]
+  web:
+    name: "Web / Uygulama Sunucuları Ekibi"
+    emails: [web@kurum.local]
+    cc: [web-lider@kurum.local]
+  sanallastirma:
+    name: "Sanallaştırma Ekibi"
+    emails: [vmware@kurum.local]
+  yazilim:
+    name: "Yazılım Geliştirme Ekibi"
+    emails: [yazilim@kurum.local]
+    include_possible: true
+  guvenlik:
+    name: "SOME / Bilgi Güvenliği"
+    emails: [some@kurum.local]
+    min_severity: HIGH           # KEV olanlar her zaman dahil
+
+default_team: guvenlik
+
+# Envanterde 'team' boşsa yukarıdan aşağı ilk eşleşen kural uygulanır.
+# Alanlar: category, product, vendor, tags, hostname (glob), criticality, min_cvss, kev, priority
+# 'continue: true' ile sonraki kurallar da değerlendirilir (birden çok ekip).
+routing:
+  - match: {product: [vcenter, esxi, "vmware:*"]}
+    team: sanallastirma
+  - match: {product: [php, iis, "apache*", http_server, nginx, tomcat]}
+    team: web
+  - match: {category: [sunucu, web], product: ["windows*"]}
+    team: sistem
+  - match: {category: sanallastirma}
+    team: sanallastirma
+
+# Kurala bakılmaksızın ek olarak bilgilendirilecek ekipler
+always_notify:
+  - match: {kev: true}
+    team: guvenlik
+  - match: {priority: p1}
+    team: guvenlik
+
+# Kuruma özel ürün adı -> CPE eşlemeleri
+aliases:
+  "portal": {cpe: ["examplesoft:portal"], part: a}
+
+priority:
+  epss_high: 0.1
+
+# Aktif keşif / doğrulama (--discover / --active). Yalnızca bu ağlardaki hedefler test edilir.
+active:
+  allowed_networks: ["10.0.0.0/8"]
+  allowed_hosts: []
+  verify_tls: false
+  timeout: 8
+  checks_dir: checks
+  nuclei:
+    binary: nuclei
+    templates_dir: ~/nuclei-templates

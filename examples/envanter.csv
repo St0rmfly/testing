@@ -1,0 +1,11 @@
+asset_id,hostname,ip,category,team,criticality,tags,targets,vendor,product,version,cpe,notes
+WEB01,web01.kurum.local,10.10.1.11,web,,yuksek,dmz;internet,https://web01.kurum.local,,Windows Server 2019,10.0.17763.5329,,Kurumsal web sitesi
+WEB01,,,,,,,,,IIS,10.0,,
+WEB01,,,,,,,,,PHP,8.1.25,,PHP-CGI modu
+WEB02,web02.kurum.local,10.10.1.12,web,,orta,dmz,https://web02.kurum.local,,Apache HTTP Server,2.4.49,,
+WEB02,,,,,,,,,PHP,8.3.10,,
+WEB02,,,,,,,,,Ubuntu,22.04,,
+VC01,vcenter.kurum.local,10.20.0.5,sanallastirma,,kritik,,https://vcenter.kurum.local,,vCenter,7.0 U1,,
+ESX01,esx01.kurum.local,10.20.0.21,sanallastirma,,yuksek,,,,ESXi,8.0 U2,,
+DC01,dc01.kurum.local,10.30.0.10,sunucu,,kritik,ad,,,Windows Server 2019,10.0.17763.6189,,Güncel yamalı
+APP01,app01.kurum.local,10.40.0.15,uygulama,yazilim,orta,,https://app01.kurum.local,examplesoft,Portal,3.1.0,,Kurum içi portal

@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cvescan"
+version = "1.0.0"
+description = "Envanter tabanlı CVE etki analizi, aktif doğrulama ve ekip bildirimi"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.optional-dependencies]
+yaml = ["pyyaml>=6"]
+
+[project.scripts]
+cvescan = "cvescan.cli:main"
+
+[tool.setuptools]
+packages = ["cvescan", "cvescan.data"]
+
+[tool.setuptools.package-data]
+"cvescan.data" = ["*.json"]

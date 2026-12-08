@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.cvescan/
+out/
+*.egg-info/
+.venv/
