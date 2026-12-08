@@ -16,7 +16,8 @@ yaml = ["pyyaml>=6"]
 cvescan = "cvescan.cli:main"
 
 [tool.setuptools]
-packages = ["cvescan", "cvescan.data"]
+packages = ["cvescan", "cvescan.data", "cvescan.web"]
 
 [tool.setuptools.package-data]
 "cvescan.data" = ["*.json"]
+"cvescan.web" = ["*.html"]

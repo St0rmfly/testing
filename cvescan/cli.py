@@ -14,12 +14,10 @@ from __future__ import annotations
 
 import argparse
 import logging
-import os
 import sys
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import active, config, discovery, enrich, inventory, matcher, notify, nvd, outbox, report
+from . import active, config, discovery, inventory, matcher, notify, outbox, pipeline
 from .state import State
 
 log = logging.getLogger("cvescan")
@@ -61,137 +59,26 @@ def cmd_discover(args):
         print(f"Güncel envanter yazıldı: {args.output}")
 
 
-def _collect_cves(args, cfg, assets, state, data_dir) -> tuple[list, dict]:
-    meta = {}
-    if args.nvd_file:
-        cves = []
-        for f in args.nvd_file:
-            cves += nvd.load_file(f)
-        meta["kaynak"] = "dosya: " + ", ".join(args.nvd_file)
-        return cves, meta
-    key = os.environ.get(cfg["nvd"].get("api_key_env", "NVD_API_KEY"))
-    if not key:
-        log.warning("NVD API anahtarı yok: sorgular yavaş olacak (https://nvd.nist.gov/developers/request-an-api-key)")
-    client = nvd.NVDClient(api_key=key)
-    if args.mode == "product":
-        seen, out = set(), {}
-        for a in assets:
-            for c in a.components:
-                for v, p in c.cpes:
-                    if (v, p) in seen:
-                        continue
-                    seen.add((v, p))
-                    for cve in client.by_product(v, p):
-                        out[cve.id] = cve
-        meta["kaynak"] = f"NVD ürün sorgusu ({len(seen)} ürün)"
-        return list(out.values()), meta
-    end = datetime.now(timezone.utc)
-    if args.since:
-        start = datetime.fromisoformat(args.since).replace(tzinfo=timezone.utc)
-    elif args.since_last and state.get_meta("last_scan"):
-        start = datetime.fromisoformat(state.get_meta("last_scan")) - timedelta(hours=1)
-    else:
-        start = end - timedelta(days=args.days)
-    cves = client.recent(start, end, by=cfg["nvd"].get("date_field", "lastMod"))
-    meta["kaynak"] = f"NVD {cfg['nvd'].get('date_field', 'lastMod')} {start:%Y-%m-%d %H:%M} -> {end:%Y-%m-%d %H:%M} UTC"
-    meta["_end"] = end.isoformat()
-    meta["_start"] = start
-    return cves, meta
-
-
 def cmd_scan(args):
     cfg, aliases = _setup(args)
-    data_dir = Path(cfg["data_dir"])
-    state = State(data_dir / "state.db")
-    cache = enrich.Cache(data_dir / "cache")
-    assets = inventory.load(args.inventory, aliases)
-    log.info("Envanter: %d varlık, %d bileşen", len(assets), sum(len(a.components) for a in assets))
-
-    scope = _scope(cfg)
-    if args.discover:
-        for line in discovery.discover(assets, aliases, scope=scope, timeout=cfg["active"]["timeout"],
-                                       verify_tls=cfg["active"]["verify_tls"]):
-            log.info(line)
-
-    cves, meta = _collect_cves(args, cfg, assets, state, data_dir)
-    log.info("Değerlendirilecek CVE sayısı: %d", len(cves))
-
-    kev = enrich.load_kev(cache, path=args.kev_file, offline=args.offline)
-    # Pencere içinde KEV kataloğuna yeni eklenen (eski) CVE'leri de değerlendir
-    if "_start" in meta and kev and not args.offline:
-        known = {c.id for c in cves}
-        start = meta["_start"].date().isoformat()
-        new_kev = [k for k, v in kev.items() if v.get("dateAdded", "") >= start and k not in known]
-        if new_kev:
-            log.info("KEV'e yeni eklenen %d CVE NVD'den çekiliyor", len(new_kev))
-            client = nvd.NVDClient(api_key=os.environ.get(cfg["nvd"].get("api_key_env", "NVD_API_KEY")))
-            for cid in new_kev:
-                try:
-                    c = client.by_id(cid)
-                    if c:
-                        cves.append(c)
-                except Exception as e:  # noqa: BLE001
-                    log.warning("%s alınamadı: %s", cid, e)
-
-    findings = matcher.match_all(cves, assets)
-    matched = {f.cve.id: f.cve for f in findings}
-    log.info("Eşleşen: %d bulgu / %d farklı CVE", len(findings), len(matched))
-    enrich.enrich(list(matched.values()), kev, cache, offline=args.offline, poc_lookup=not args.no_poc)
-
-    if args.active:
-        a = cfg["active"]
-        nuc = active.Nuclei(a["nuclei"].get("binary", "nuclei"), a["nuclei"].get("templates_dir"))
-        if not nuc.available:
-            log.warning("nuclei veya şablon dizini bulunamadı; yalnızca Python kontrol eklentileri kullanılacak")
-        plugins = active.load_plugins(a.get("checks_dir"))
-        if not scope.networks and not scope.hosts:
-            log.warning("active.allowed_networks boş: hiçbir hedef aktif olarak test edilmeyecek")
-        for line in active.verify(findings, scope, nuc, plugins):
-            log.info(line)
-
-    for f in findings:
-        matcher.prioritize(f, cfg.get("priority"))
-    if args.min_severity:
-        lim = matcher.SEV_RANK[args.min_severity.upper()]
-        findings = [f for f in findings if matcher.SEV_RANK.get(f.cve.severity, 0) >= lim or f.cve.kev]
-    if not args.include_possible:
-        findings = [f for f in findings if f.status != "possible"]
-
-    notify.route(findings, cfg)
-    out_dir = Path(args.out)
-    meta_pub = {k: v for k, v in meta.items() if not k.startswith("_")}
-    meta_pub.update({"tarih": datetime.now().strftime("%d.%m.%Y %H:%M"), "envanter": str(args.inventory),
-                     "varlık": len(assets), "değerlendirilen CVE": len(cves), "bulgu": len(findings)})
-    paths = report.write(findings, out_dir, meta_pub)
+    res = pipeline.run_scan(cfg, aliases, args)
+    findings, paths, batch, state, data_dir = (res["findings"], res["paths"], res["batch"], res["state"],
+                                               res["data_dir"])
     print(f"\nRapor: {paths['html']}\n       {paths['csv']}\n       {paths['json']}")
-
     _print_summary(findings)
-
-    if not args.no_mail:
-        msgs = notify.build_messages(findings, cfg, state=state, force=args.force)
-        if not msgs:
-            print("\nBildirilecek yeni bulgu yok (daha önce bildirilenler atlandı).")
-        else:
-            batch = outbox.create_batch(msgs, cfg, data_dir, report=paths["html"])
-            print(f"\n{len(msgs)} ekip için e-posta hazırlandı ve ONAY KUYRUĞUNA alındı (parti {batch['id']}).")
-            print(outbox.describe(batch, details=False))
-            interactive = sys.stdin.isatty() and not args.no_prompt
-            if interactive:
-                for line in outbox.interactive_review(batch, cfg, data_dir, state):
-                    print(line)
-            pending = [t for t, i in batch["teams"].items() if i["status"] == "pending"]
-            if pending:
-                print(f"\nOnay bekleyen e-postalar: {', '.join(pending)}")
-                print(f"  Önizleme : python -m cvescan outbox show {batch['id']} -c {args.config or 'config.yaml'}")
-                print(f"  Onayla   : python -m cvescan outbox approve {batch['id']} -c {args.config or 'config.yaml'}"
-                      " [--team EKIP]")
-                print(f"  Reddet   : python -m cvescan outbox reject {batch['id']} -c {args.config or 'config.yaml'}")
-
-    if "_end" in meta and not args.nvd_file:
-        state.set_meta("last_scan", meta["_end"])
-    unrouted = [f for f in findings if not f.teams]
-    if unrouted:
-        print(f"\nUYARI: {len(unrouted)} bulgu hiçbir ekibe yönlendirilemedi (default_team / routing tanımlayın).")
+    if batch:
+        print(f"\n{len(batch['teams'])} ekip için e-posta hazırlandı ve ONAY KUYRUĞUNA alındı (parti {batch['id']}).")
+        print(outbox.describe(batch, details=False))
+        if sys.stdin.isatty() and not args.no_prompt:
+            for line in outbox.interactive_review(batch, cfg, data_dir, state):
+                print(line)
+        pending = [t for t, i in batch["teams"].items() if i["status"] == "pending"]
+        if pending:
+            c = args.config or "config.yaml"
+            print(f"\nOnay bekleyen e-postalar: {', '.join(pending)}")
+            print(f"  Önizleme : python -m cvescan outbox show {batch['id']} -c {c}   (veya web arayüzü)")
+            print(f"  Onayla   : python -m cvescan outbox approve {batch['id']} -c {c} [--team EKIP]")
+            print(f"  Reddet   : python -m cvescan outbox reject {batch['id']} -c {c}")
     return 2 if any(f.priority == "P1" for f in findings) else (1 if findings else 0)
 
 
@@ -269,6 +156,15 @@ def cmd_outbox(args):
     return 0
 
 
+def cmd_ui(args):
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
+                        format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
+    from . import webui
+    webui.serve(args.config, args.inventory, host=args.host, port=args.port, out_dir=args.out,
+                tls_cert=args.tls_cert, tls_key=args.tls_key)
+    return 0
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="cvescan", description="Envanter tabanlı CVE etki analizi ve ekip bildirimi")
     p.add_argument("-v", "--verbose", action="store_true")
@@ -315,6 +211,16 @@ def main(argv=None):
     common(t, inv=False)
     t.add_argument("--team", required=True)
     t.set_defaults(func=cmd_test_mail)
+
+    u = sub.add_parser("ui", help="Web arayüzünü başlat")
+    u.add_argument("-c", "--config")
+    u.add_argument("-i", "--inventory", help="Başlangıç envanteri (arayüzden de yüklenebilir)")
+    u.add_argument("--out", default="out")
+    u.add_argument("--host", default="127.0.0.1", help="Dinlenecek adres (varsayılan yalnızca bu makine)")
+    u.add_argument("--port", type=int, default=8765)
+    u.add_argument("--tls-cert")
+    u.add_argument("--tls-key")
+    u.set_defaults(func=cmd_ui)
 
     o = sub.add_parser("outbox", help="Onay kuyruğundaki e-postaları listele / önizle / onayla / reddet")
     o.add_argument("action", choices=["list", "show", "approve", "reject"])

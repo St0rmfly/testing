@@ -136,7 +136,7 @@ def discover(assets: list[Asset], aliases: dict, scope=None, timeout=8, verify_t
                 except Exception as e:  # noqa: BLE001
                     log.debug("vmware sdk yoklaması başarısız %s: %s", url, e)
             for product, version, ev in found:
-                comp = make_component(product, version, aliases, source=f"kesif:http-baslik")
+                comp = make_component(product, version, aliases, source="kesif:http-baslik")
                 comp.note = (comp.note + " " if comp.note else "") + f"Kanıt: {ev}"
                 _upsert(a, comp)
                 log_lines.append(f"[BULUNDU] {a.label()} {url}: {product} {version} ({ev})")

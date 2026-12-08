@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>cvescan — Zafiyet Yönetimi</title>
+<style>
+:root{--nav:#0f1b2d;--brand:#1f3864;--bg:#f3f5f8;--card:#fff;--line:#e2e6ec;--muted:#6b7280;--text:#1d2433;
+--p1:#b00020;--p2:#d35400;--p3:#a67c00;--p4:#546e7a;--ok:#1b7f3b;--p1bg:#fde7e9;--p2bg:#fff1e0;--p3bg:#fff8d6;--p4bg:#eef2f5}
+*{box-sizing:border-box}
+body{margin:0;font-family:"Segoe UI",system-ui,Arial,sans-serif;font-size:14px;color:var(--text);background:var(--bg)}
+a{color:var(--brand)}
+.layout{display:flex;min-height:100vh}
+nav{width:220px;background:var(--nav);color:#cbd5e1;flex-shrink:0;display:flex;flex-direction:column}
+nav .logo{padding:20px 18px 14px;color:#fff;font-weight:700;font-size:18px;letter-spacing:.3px}
+nav .logo small{display:block;font-weight:400;font-size:12px;color:#94a3b8;margin-top:2px}
+nav button{all:unset;display:flex;justify-content:space-between;align-items:center;padding:11px 18px;cursor:pointer;color:#cbd5e1}
+nav button:hover{background:#18294a}
+nav button.active{background:#1f3864;color:#fff;border-left:3px solid #60a5fa;padding-left:15px}
+nav .badge{background:#b00020;color:#fff;border-radius:10px;padding:1px 7px;font-size:12px}
+nav .foot{margin-top:auto;padding:14px 18px;font-size:12px;color:#94a3b8}
+nav .foot button{padding:6px 0;color:#94a3b8;text-decoration:underline}
+main{flex:1;padding:24px 28px;min-width:0}
+h1{font-size:22px;margin:0 0 4px}
+.sub{color:var(--muted);margin:0 0 20px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;margin-bottom:18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.card .v{font-size:28px;font-weight:700}
+.card .l{color:var(--muted);font-size:13px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:16px}
+.panel h2{font-size:15px;margin:0 0 12px;color:var(--brand)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media (max-width:1000px){.grid2{grid-template-columns:1fr}}
+table{border-collapse:collapse;width:100%}
+th,td{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line);vertical-align:top}
+th{background:#f8fafc;font-weight:600;font-size:12px;color:#475569;position:sticky;top:0}
+tr.click{cursor:pointer}
+tr.click:hover td{background:#f5f8ff}
+.pill{display:inline-block;border-radius:10px;padding:1px 8px;font-size:12px;font-weight:600}
+.P1{color:var(--p1);background:var(--p1bg)}.P2{color:var(--p2);background:var(--p2bg)}
+.P3{color:var(--p3);background:var(--p3bg)}.P4{color:var(--p4);background:var(--p4bg)}
+.kev{color:#fff;background:var(--p1)}
+.st-pending{color:#92400e;background:#fef3c7}.st-sent{color:var(--ok);background:#dcfce7}
+.st-rejected{color:#7f1d1d;background:#fee2e2}.st-superseded,.st-failed{color:#475569;background:#e2e8f0}
+.st-failed{color:#fff;background:var(--p1)}
+.muted{color:var(--muted)}
+.small{font-size:12px}
+.btn{border:1px solid var(--brand);background:var(--brand);color:#fff;border-radius:6px;padding:7px 14px;cursor:pointer;font-size:13px}
+.btn:hover{filter:brightness(1.1)}
+.btn.sec{background:#fff;color:var(--brand)}
+.btn.danger{background:#fff;color:var(--p1);border-color:var(--p1)}
+.btn.go{background:var(--ok);border-color:var(--ok)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+input,select,textarea{font:inherit;padding:7px 9px;border:1px solid #cbd5e1;border-radius:6px;background:#fff}
+label.chk{display:flex;gap:6px;align-items:center}
+.form{display:grid;grid-template-columns:200px 1fr;gap:10px 14px;align-items:center;max-width:780px}
+.form .hint{grid-column:2;font-size:12px;color:var(--muted);margin-top:-6px}
+pre.log{background:#0b1220;color:#d1e7ff;padding:12px;border-radius:8px;height:340px;overflow:auto;font-size:12px;white-space:pre-wrap;margin:0}
+.warn{background:#fff7ed;border:1px solid #fdba74;color:#7c2d12;padding:10px 12px;border-radius:8px;margin-bottom:12px}
+.info{background:#eff6ff;border:1px solid #93c5fd;color:#1e3a8a;padding:10px 12px;border-radius:8px;margin-bottom:12px}
+.bar{height:10px;border-radius:5px;background:#e2e8f0;overflow:hidden;display:flex}
+.bar span{display:block;height:100%}
+.modal-bg{position:fixed;inset:0;background:rgba(15,23,42,.55);display:none;align-items:center;justify-content:center;z-index:20}
+.modal{background:#fff;border-radius:10px;width:min(1100px,94vw);max-height:92vh;display:flex;flex-direction:column}
+.modal header{padding:14px 18px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center}
+.modal header h3{margin:0;font-size:16px}
+.modal .body{padding:16px 18px;overflow:auto}
+.modal footer{padding:12px 18px;border-top:1px solid var(--line);display:flex;justify-content:flex-end;gap:8px}
+iframe.preview{width:100%;height:68vh;border:1px solid var(--line);border-radius:6px;background:#fff}
+dl.kv{display:grid;grid-template-columns:170px 1fr;gap:6px 12px;margin:0}
+dl.kv dt{color:var(--muted)}
+dl.kv dd{margin:0}
+.toast{position:fixed;right:20px;bottom:20px;background:#0f1b2d;color:#fff;padding:10px 16px;border-radius:8px;display:none;z-index:30;max-width:480px}
+.tablewrap{max-height:62vh;overflow:auto;border:1px solid var(--line);border-radius:8px}
+.empty{padding:28px;text-align:center;color:var(--muted)}
+.comp{font-size:12px;color:#334155}
+.tag{display:inline-block;background:#eef2ff;color:#3730a3;border-radius:4px;padding:0 6px;margin:1px;font-size:12px}
+</style>
+</head>
+<body>
+<div class="layout">
+  <nav>
+    <div class="logo">cvescan<small id="org">Zafiyet Yönetimi</small></div>
+    <button data-tab="dash" class="active">Panel</button>
+    <button data-tab="findings">Bulgular</button>
+    <button data-tab="inventory">Envanter</button>
+    <button data-tab="scan">Tarama <span id="scanBadge"></span></button>
+    <button data-tab="outbox">Onay Kuyruğu <span id="mailBadge"></span></button>
+    <button data-tab="settings">Ayarlar</button>
+    <div class="foot"><div id="invInfo"></div><button id="logout">Çıkış</button></div>
+  </nav>
+  <main id="main"></main>
+</div>
+
+<div class="modal-bg" id="modalBg"><div class="modal">
+  <header><h3 id="mTitle"></h3><button class="btn sec" id="mClose">Kapat</button></header>
+  <div class="body" id="mBody"></div>
+  <footer id="mFoot"></footer>
+</div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+// ---------- yardımcılar (tüm veri textContent ile basılır; innerHTML'e veri girmez)
+const S = {csrf:"", state:null, report:null, tab:"dash", jobPoll:null, filters:{prio:"",status:"",team:"",q:""}};
+function h(tag, attrs, ...kids){
+  const e = document.createElement(tag);
+  for (const [k,v] of Object.entries(attrs||{})){
+    if (v===null||v===undefined||v===false) continue;
+    if (k==="class") e.className=v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k==="html") throw new Error("html yasak");
+    else e.setAttribute(k, v===true?"":v);
+  }
+  for (const k of kids.flat()){
+    if (k===null||k===undefined||k===false) continue;
+    e.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  }
+  return e;
+}
+const $ = s => document.querySelector(s);
+function toast(msg, ms=3500){const t=$("#toast");t.textContent=msg;t.style.display="block";clearTimeout(t._t);t._t=setTimeout(()=>t.style.display="none",ms);}
+async function api(path, opts={}){
+  const o = {headers:{}, ...opts};
+  if (o.method && o.method!=="GET"){ o.headers["X-CSRF-Token"]=S.csrf; }
+  if (o.json!==undefined){ o.body=JSON.stringify(o.json); o.headers["Content-Type"]="application/json"; }
+  const r = await fetch(path, o);
+  if (r.status===401){ location.href="/login"; throw new Error("Oturum gerekli"); }
+  const ct = r.headers.get("Content-Type")||"";
+  const data = ct.includes("json") ? await r.json() : await r.text();
+  if (!r.ok) throw new Error((data&&data.error)||("HTTP "+r.status));
+  return data;
+}
+const prioPill = p => h("span",{class:"pill "+p},p);
+const SEV_TR = {CRITICAL:"Kritik",HIGH:"Yüksek",MEDIUM:"Orta",LOW:"Düşük",UNKNOWN:"—",NONE:"—"};
+const MST = {pending:"Onay bekliyor",sent:"Gönderildi",rejected:"Reddedildi",superseded:"Yenisiyle değişti",failed:"Gönderim hatası"};
+const stPill = s => h("span",{class:"pill st-"+s},MST[s]||s);
+function modal(title, body, foot){
+  $("#mTitle").textContent=title; const b=$("#mBody"); b.replaceChildren(body);
+  $("#mFoot").replaceChildren(...(foot||[])); $("#modalBg").style.display="flex";
+}
+function closeModal(){ $("#modalBg").style.display="none"; $("#mBody").replaceChildren(); }
+$("#mClose").onclick=closeModal;
+$("#modalBg").addEventListener("click",e=>{ if(e.target.id==="modalBg") closeModal(); });
+
+// ---------- durum
+async function loadState(){
+  S.state = await api("/api/state");
+  S.csrf = S.state.csrf;
+  $("#org").textContent = S.state.organization || "Zafiyet Yönetimi";
+  const mb=$("#mailBadge"); mb.replaceChildren(); if (S.state.pending_mails) mb.append(h("span",{class:"badge"},S.state.pending_mails));
+  const sb=$("#scanBadge"); sb.replaceChildren(); if (S.state.running_job) sb.append(h("span",{class:"badge",style:"background:#2563eb"},"…"));
+  $("#invInfo").textContent = S.state.inventory ? "Envanter: "+S.state.inventory.split(/[\\/]/).pop() : "Envanter yüklenmedi";
+}
+async function loadReport(name){
+  S.report = await api("/api/report"+(name?("?name="+encodeURIComponent(name)):""));
+}
+
+// ---------- sekmeler
+document.querySelectorAll("nav button[data-tab]").forEach(b=>b.onclick=()=>go(b.dataset.tab));
+$("#logout").onclick=async()=>{ try{await api("/logout",{method:"POST",json:{}});}catch(e){} location.href="/login"; };
+async function go(tab){
+  S.tab=tab;
+  document.querySelectorAll("nav button[data-tab]").forEach(b=>b.classList.toggle("active",b.dataset.tab===tab));
+  if (S.jobPoll && tab!=="scan"){ clearInterval(S.jobPoll); S.jobPoll=null; }
+  const m=$("#main"); m.replaceChildren(h("div",{class:"muted"},"Yükleniyor…"));
+  try{ await loadState(); m.replaceChildren(await VIEWS[tab]()); }
+  catch(e){ m.replaceChildren(h("div",{class:"warn"},"Hata: "+e.message)); }
+}
+
+// ---------- PANEL
+function countBy(arr, fn){ const o={}; for(const x of arr){ for(const k of [].concat(fn(x))) o[k]=(o[k]||0)+1; } return o; }
+const VIEWS = {};
+VIEWS.dash = async ()=>{
+  await loadReport();
+  const f = S.report.findings||[], meta=S.report.meta;
+  const root = h("div",{},h("h1",{},"Panel"),
+    h("p",{class:"sub"}, meta ? `Son tarama: ${meta["tarih"]} · ${meta["kaynak"]||""}` : "Henüz tarama yapılmadı."));
+  if (!S.state.inventory) root.append(h("div",{class:"warn"},"Envanter yüklenmemiş. ",h("a",{href:"#",onclick:e=>{e.preventDefault();go("inventory")}},"Envanter sekmesinden yükleyin.")));
+  if (S.state.pending_mails) root.append(h("div",{class:"info"},`${S.state.pending_mails} ekip e-postası onayınızı bekliyor. `,h("a",{href:"#",onclick:e=>{e.preventDefault();go("outbox")}},"Onay kuyruğuna git →")));
+  const pc = countBy(f,x=>x.priority);
+  const assets = new Set(f.map(x=>x.asset_id)).size;
+  root.append(h("div",{class:"cards"},
+    ...["P1","P2","P3","P4"].map(p=>h("div",{class:"card"},h("div",{class:"v",style:`color:var(--${p.toLowerCase()})`},pc[p]||0),h("div",{class:"l"},{P1:"Acil (P1)",P2:"Yüksek (P2)",P3:"Orta (P3)",P4:"Düşük (P4)"}[p]))),
+    h("div",{class:"card"},h("div",{class:"v"},f.filter(x=>x.kev).length),h("div",{class:"l"},"Aktif istismar (KEV)")),
+    h("div",{class:"card"},h("div",{class:"v"},assets),h("div",{class:"l"},"Etkilenen varlık")),
+    h("div",{class:"card"},h("div",{class:"v"},S.state.pending_mails||0),h("div",{class:"l"},"Onay bekleyen e-posta"))));
+  if (!f.length){ root.append(h("div",{class:"panel empty"},"Gösterilecek bulgu yok.")); return root; }
+  // ekip dağılımı
+  const tc = countBy(f,x=>x.teams.length?x.teams:["(atanmamış)"]);
+  const teamTbl = h("table",{},h("tr",{},h("th",{},"Ekip"),h("th",{},"Bulgu"),h("th",{},"Dağılım")),
+    ...Object.entries(tc).sort((a,b)=>b[1]-a[1]).map(([t,n])=>{
+      const sub=f.filter(x=>(x.teams.length?x.teams:["(atanmamış)"]).includes(t)); const sp=countBy(sub,x=>x.priority);
+      const bar=h("div",{class:"bar"},...["P1","P2","P3","P4"].filter(p=>sp[p]).map(p=>h("span",{style:`width:${100*sp[p]/n}%;background:var(--${p.toLowerCase()})`,title:`${p}: ${sp[p]}`})));
+      return h("tr",{},h("td",{},t),h("td",{},n),h("td",{style:"width:45%"},bar));
+    }));
+  // en kritik CVE'ler
+  const byCve={}; for(const x of f){ (byCve[x.cve]=byCve[x.cve]||[]).push(x); }
+  const order={P1:0,P2:1,P3:2,P4:3};
+  const top = Object.values(byCve).sort((a,b)=>order[a[0].priority]-order[b[0].priority]||(b[0].cvss||0)-(a[0].cvss||0)).slice(0,10);
+  const cveTbl = h("table",{},h("tr",{},h("th",{},"CVE"),h("th",{},"Öncelik"),h("th",{},"CVSS"),h("th",{},"Bileşen"),h("th",{},"Varlık")),
+    ...top.map(g=>h("tr",{class:"click",onclick:()=>showFinding(g[0])},h("td",{},g[0].cve," ",g[0].kev?h("span",{class:"pill kev"},"KEV"):""),
+      h("td",{},prioPill(g[0].priority)),h("td",{},g[0].cvss??"—"),h("td",{},g[0].component),h("td",{},g.length))));
+  root.append(h("div",{class:"grid2"},h("div",{class:"panel"},h("h2",{},"Ekiplere göre bulgular"),teamTbl),
+                                       h("div",{class:"panel"},h("h2",{},"Öne çıkan zafiyetler"),cveTbl)));
+  return root;
+};
+
+// ---------- BULGULAR
+function showFinding(x){
+  const dl = h("dl",{class:"kv"});
+  const add=(k,...v)=>dl.append(h("dt",{},k),h("dd",{},...v));
+  add("Varlık", `${x.hostname||x.asset_id} (${x.ip||"-"}) · kritiklik: ${x.criticality}`);
+  add("Bileşen", `${x.component} ${x.version||"?"}${x.update?" "+x.update:""}`, h("span",{class:"muted small"}," kaynak: "+x.component_source));
+  add("CVE", h("a",{href:x.nvd_url,target:"_blank",rel:"noopener noreferrer"},x.cve), x.kev?h("span",{class:"pill kev",style:"margin-left:6px"},"CISA KEV"):"");
+  add("Öncelik", prioPill(x.priority));
+  add("Durum", x.status_tr);
+  add("CVSS", `${x.cvss??"—"} ${SEV_TR[x.severity]||x.severity||""}`, h("div",{class:"small muted"},x.vector||""));
+  if (x.kev) add("KEV", `CISA son tarih: ${x.kev_due_date||"-"} · Fidye yazılımı: ${x.ransomware||"-"}`);
+  add("EPSS", x.epss==null?"—":(x.epss*100).toFixed(1)+"%");
+  add("PoC", x.poc_count? h("div",{},...x.pocs.map(u=>h("div",{},h("a",{href:u,target:"_blank",rel:"noopener noreferrer"},u)))) : "Bulunamadı");
+  add("Çözüm", x.fix.length? "Hedef sürüm: "+x.fix.join(", ") : "Üretici bülteni");
+  add("Bültenler", h("div",{},...(x.advisories||[]).map(u=>h("div",{},h("a",{href:u,target:"_blank",rel:"noopener noreferrer"},u)))));
+  add("Ekipler", x.teams.join(", ")||"(atanmamış)");
+  add("Gerekçe", h("span",{class:"small"},x.reason));
+  if (x.evidence.length) add("Kanıt", h("div",{class:"small"},...x.evidence.map(e=>h("div",{},e))));
+  add("Açıklama", h("span",{class:"small"},x.description));
+  modal(`${x.cve} — ${x.hostname||x.asset_id}`, dl, []);
+}
+VIEWS.findings = async ()=>{
+  await loadReport(S.reportName);
+  const f = S.report.findings||[];
+  const root = h("div",{},h("h1",{},"Bulgular"));
+  const sel = h("select",{onchange:async e=>{S.reportName=e.target.value;go("findings");}},
+    ...(S.state.reports.length?S.state.reports:["—"]).map(r=>h("option",{value:r,selected:(S.report.file===r)},r.replace("rapor_","").replace(".json",""))));
+  const teams=[...new Set(f.flatMap(x=>x.teams))].sort();
+  const F=S.filters;
+  const mk=(key,opts,label)=>h("select",{onchange:e=>{F[key]=e.target.value;render();}},h("option",{value:""},label),...opts.map(o=>h("option",{value:o[0],selected:F[key]===o[0]},o[1])));
+  const q=h("input",{placeholder:"Ara: host, IP, CVE, ürün…",value:F.q,oninput:e=>{F.q=e.target.value;render();},style:"min-width:240px"});
+  const tools=h("div",{class:"row",style:"margin-bottom:12px"},h("span",{class:"muted"},"Rapor:"),sel,
+    mk("prio",[["P1","P1"],["P2","P2"],["P3","P3"],["P4","P4"]],"Tüm öncelikler"),
+    mk("status",[["confirmed","Doğrulandı"],["vulnerable","Etkileniyor"],["possible","Olası"],["not_detected","Tespit edilmedi"]],"Tüm durumlar"),
+    mk("team",teams.map(t=>[t,t]),"Tüm ekipler"), q,
+    S.report.file?h("a",{class:"btn sec",href:"/reports/"+S.report.file.replace(".json",".csv")},"CSV indir"):"",
+    S.report.file?h("a",{class:"btn sec",href:"/reports/"+S.report.file.replace(".json",".html"),target:"_blank"},"HTML rapor"):"");
+  const wrap=h("div",{class:"tablewrap"}); const count=h("p",{class:"muted small"});
+  const order={P1:0,P2:1,P3:2,P4:3};
+  function render(){
+    const ql=F.q.toLowerCase();
+    const rows=f.filter(x=>(!F.prio||x.priority===F.prio)&&(!F.status||x.status===F.status)&&(!F.team||x.teams.includes(F.team))&&
+      (!ql||[x.hostname,x.ip,x.cve,x.component,x.asset_id].join(" ").toLowerCase().includes(ql)))
+      .sort((a,b)=>order[a.priority]-order[b.priority]||(b.cvss||0)-(a.cvss||0));
+    count.textContent=`${rows.length} / ${f.length} bulgu`;
+    if(!rows.length){ wrap.replaceChildren(h("div",{class:"empty"},"Bulgu yok.")); return; }
+    wrap.replaceChildren(h("table",{},h("tr",{},...["Öncelik","Varlık","IP","Bileşen","Sürüm","CVE","CVSS","EPSS","PoC","Durum","Hedef sürüm","Ekip"].map(t=>h("th",{},t))),
+      ...rows.map(x=>h("tr",{class:"click",onclick:()=>showFinding(x)},
+        h("td",{},prioPill(x.priority)),h("td",{},x.hostname||x.asset_id),h("td",{},x.ip),h("td",{},x.component),
+        h("td",{},(x.version||"?")+(x.update?" "+x.update:"")),
+        h("td",{},x.cve," ",x.kev?h("span",{class:"pill kev"},"KEV"):""),h("td",{},x.cvss??"—"),
+        h("td",{},x.epss==null?"—":(x.epss*100).toFixed(1)+"%"),h("td",{},x.poc_count||""),
+        h("td",{class:"small"},x.status_tr),h("td",{},x.fix.join(", ")),h("td",{class:"small"},x.teams.join(", "))))));
+  }
+  render();
+  root.append(tools,count,wrap);
+  return root;
+};
+
+// ---------- ENVANTER
+VIEWS.inventory = async ()=>{
+  const inv = await api("/api/inventory");
+  const root=h("div",{},h("h1",{},"Envanter"),h("p",{class:"sub"},inv.path?("Aktif dosya: "+inv.path):"Envanter yüklenmedi."));
+  const file=h("input",{type:"file",accept:".csv,.json,.yaml,.yml"});
+  const up=h("button",{class:"btn",onclick:async()=>{
+    if(!file.files.length) return toast("Dosya seçin");
+    const fl=file.files[0]; up.disabled=true;
+    try{ const r=await api("/api/inventory",{method:"POST",body:await fl.arrayBuffer(),headers:{"X-Filename":fl.name,"Content-Type":"application/octet-stream"}});
+      toast(`Yüklendi: ${r.assets} varlık, ${r.components} bileşen`); go("inventory"); }
+    catch(e){ toast("Hata: "+e.message,6000); } finally{ up.disabled=false; } }},"Yükle");
+  root.append(h("div",{class:"panel"},h("h2",{},"Envanter yükle"),
+    h("div",{class:"row"},file,up,h("a",{class:"btn sec",href:"/api/inventory/template"},"Boş şablon (CSV)"),
+      inv.path?h("a",{class:"btn sec",href:"/api/inventory/download"},"Güncel envanteri indir"):""),
+    h("p",{class:"small muted"},"CSV sütunları: asset_id, hostname, ip, category, team, criticality, tags, targets, vendor, product, version, update, cpe, notes. Aynı asset_id ile gelen satırlar tek sunucunun bileşenleri olarak birleşir. Windows için tam build (10.0.17763.5329), vCenter/ESXi için update seviyesi (8.0 U2c) girin.")));
+  if(!inv.assets.length) return root;
+  const q=h("input",{placeholder:"Ara…",style:"min-width:240px"});
+  const wrap=h("div",{class:"tablewrap"});
+  const nComp=inv.assets.reduce((a,x)=>a+x.components.length,0);
+  const guessed=inv.assets.reduce((a,x)=>a+x.components.filter(c=>c.note&&c.note.includes("tahmini")).length,0);
+  function render(){
+    const ql=q.value.toLowerCase();
+    const rows=inv.assets.filter(a=>!ql||JSON.stringify(a).toLowerCase().includes(ql));
+    wrap.replaceChildren(h("table",{},h("tr",{},...["Varlık","IP","Kategori","Ekip","Kritiklik","Bileşenler (ürün sürüm → NVD CPE)","Hedefler"].map(t=>h("th",{},t))),
+      ...rows.map(a=>h("tr",{},h("td",{},h("b",{},a.hostname||a.asset_id),h("div",{class:"small muted"},a.asset_id),...a.tags.map(t=>h("span",{class:"tag"},t))),
+        h("td",{},a.ip),h("td",{},a.category),h("td",{},a.team||h("span",{class:"muted"},"kurala göre")),h("td",{},a.criticality),
+        h("td",{},...a.components.map(c=>h("div",{class:"comp"},h("b",{},c.name)," ",(c.version||"?")+(c.update?" "+c.update:"")," → ",
+          h("span",{class:"muted"},c.cpes.join(", ")||"-"),c.note&&c.note.includes("tahmini")?h("span",{class:"pill P3",style:"margin-left:4px",title:c.note},"tahmini CPE"):""))),
+        h("td",{class:"small"},...a.targets.map(t=>h("div",{},t)))))));
+  }
+  q.oninput=render; render();
+  root.append(h("div",{class:"row",style:"margin-bottom:10px"},q,h("span",{class:"muted"},`${inv.assets.length} varlık · ${nComp} bileşen`),
+    guessed?h("span",{class:"pill P3"},`${guessed} bileşenin CPE eşlemesi tahmini — gerekirse 'cpe' sütunu ekleyin`):""),wrap);
+  return root;
+};
+
+// ---------- TARAMA
+VIEWS.scan = async ()=>{
+  const root=h("div",{},h("h1",{},"Tarama"),h("p",{class:"sub"},"Tarama e-posta GÖNDERMEZ; hazırlanan e-postalar Onay Kuyruğu'na alınır."));
+  const cfg = await api("/api/config");
+  if(!cfg.nvd_key_set) root.append(h("div",{class:"warn"},"NVD API anahtarı tanımlı değil (NVD_API_KEY): çevrimiçi sorgular yavaş olacaktır."));
+  const v={mode:h("select",{},h("option",{value:"recent"},"Yeni / güncellenen CVE'ler"),h("option",{value:"product"},"Envanter ürünlerinin tüm CVE'leri (taban tarama)")),
+    period:h("select",{},h("option",{value:"days"},"Son N gün"),h("option",{value:"since_last"},"Son taramadan bu yana"),h("option",{value:"since"},"Belirli tarihten itibaren")),
+    days:h("input",{type:"number",value:"7",min:"1",max:"120",style:"width:90px"}),
+    since:h("input",{type:"date"}),
+    min_severity:h("select",{},h("option",{value:""},"Tümü"),...["LOW","MEDIUM","HIGH","CRITICAL"].map(s=>h("option",{value:s},SEV_TR[s]+" ve üstü"))),
+    discover:h("input",{type:"checkbox"}), active:h("input",{type:"checkbox"}), include_possible:h("input",{type:"checkbox",checked:true}),
+    offline:h("input",{type:"checkbox"}), no_poc:h("input",{type:"checkbox"}), force:h("input",{type:"checkbox"}),
+    nvd_file:h("input",{placeholder:"(isteğe bağlı) çevrimdışı NVD JSON dosya yolu",style:"width:100%"}),
+    kev_file:h("input",{placeholder:"(isteğe bağlı) çevrimdışı CISA KEV JSON dosya yolu",style:"width:100%"})};
+  const scopeTxt=(cfg.active.allowed_networks||[]).concat(cfg.active.allowed_hosts||[]).join(", ")||"TANIMSIZ (aktif test yapılmaz)";
+  const form=h("div",{class:"form"},
+    h("label",{},"Kapsam"),v.mode,
+    h("label",{},"Dönem"),h("div",{class:"row"},v.period,v.days,v.since),
+    h("label",{},"Minimum önem"),v.min_severity,
+    h("label",{},"Canlı sürüm keşfi"),h("label",{class:"chk"},v.discover,"HTTP başlıkları ve vCenter/ESXi SDK'dan sürüm oku"),
+    h("label",{},"Aktif doğrulama"),h("label",{class:"chk"},v.active,"nuclei CVE şablonları + yalnızca kontrol yapan PoC eklentileri"),
+    h("div",{class:"hint"},"İzinli ağlar: "+scopeTxt+". Müdahaleci (intrusive/dos/fuzz/bruteforce) şablonlar çalıştırılmaz."),
+    h("label",{},"'Olası' bulgular"),h("label",{class:"chk"},v.include_possible,"Sürüm/update bilgisi eksik bulguları dahil et"),
+    h("label",{},"Diğer"),h("div",{class:"row"},h("label",{class:"chk"},v.no_poc,"PoC araması yapma"),h("label",{class:"chk"},v.offline,"Çevrimdışı (KEV/EPSS/PoC sorgulama)"),h("label",{class:"chk"},v.force,"Daha önce bildirilenleri de kuyruğa al")),
+    h("label",{},"Çevrimdışı veri"),h("div",{},v.nvd_file,h("div",{style:"height:6px"}),v.kev_file));
+  const sync=()=>{v.days.style.display=v.period.value==="days"?"":"none";v.since.style.display=v.period.value==="since"?"":"none";v.period.disabled=v.mode.value==="product";};
+  v.period.onchange=sync; v.mode.onchange=sync; sync();
+  const logEl=h("pre",{class:"log"},"Henüz bir tarama başlatılmadı.");
+  const status=h("div",{class:"row"});
+  const start=h("button",{class:"btn",onclick:async()=>{
+    if(v.active.checked && !confirm("Aktif doğrulama, izinli ağlardaki hedeflere nuclei şablonları ve kontrol eklentileriyle istek gönderecektir. Bu hedefler için tarama yetkiniz olduğunu onaylıyor musunuz?")) return;
+    const body={mode:v.mode.value,days:+v.days.value,since_last:v.period.value==="since_last",since:v.period.value==="since"?v.since.value:null,
+      min_severity:v.min_severity.value,discover:v.discover.checked,active:v.active.checked,include_possible:v.include_possible.checked,
+      offline:v.offline.checked,no_poc:v.no_poc.checked,force:v.force.checked,nvd_file:v.nvd_file.value.trim(),kev_file:v.kev_file.value.trim()};
+    try{ const j=await api("/api/scan",{method:"POST",json:body}); follow(j.id); }catch(e){ toast("Hata: "+e.message,6000); }
+  }},"Taramayı başlat");
+  function follow(id){
+    start.disabled=true; logEl.textContent=""; let since=0;
+    if(S.jobPoll) clearInterval(S.jobPoll);
+    const tick=async()=>{
+      try{ const j=await api(`/api/jobs/${id}?since=${since}`); since=j.total;
+        if(j.lines.length){ logEl.textContent+=j.lines.join("\n")+"\n"; logEl.scrollTop=logEl.scrollHeight; }
+        status.replaceChildren(h("span",{class:"pill "+(j.status==="done"?"st-sent":j.status==="error"?"st-failed":"st-pending")},
+          {running:"Çalışıyor…",done:"Tamamlandı",error:"Hata"}[j.status]));
+        if(j.status!=="running"){ clearInterval(S.jobPoll); S.jobPoll=null; start.disabled=false; loadState();
+          if(j.status==="done"){ S.reportName=j.result.report;
+            status.append(h("span",{},` ${j.result.findings} bulgu (${j.result.p1} acil). `),
+              h("button",{class:"btn sec",onclick:()=>go("findings")},"Bulguları gör"),
+              j.result.batch?h("button",{class:"btn go",onclick:()=>go("outbox")},"E-postaları incele ve onayla"):h("span",{class:"muted"},"Yeni bildirilecek bulgu yok.")); } }
+      }catch(e){ clearInterval(S.jobPoll); S.jobPoll=null; start.disabled=false; toast(e.message); }
+    };
+    tick(); S.jobPoll=setInterval(tick,1500);
+  }
+  if(S.state.running_job) follow(S.state.running_job);
+  root.append(h("div",{class:"panel"},h("h2",{},"Tarama seçenekleri"),form,h("div",{class:"row",style:"margin-top:14px"},start,status)),
+              h("div",{class:"panel"},h("h2",{},"Tarama günlüğü"),logEl));
+  return root;
+};
+
+// ---------- ONAY KUYRUĞU
+function previewMail(bid, team, info){
+  const fr=h("iframe",{class:"preview",sandbox:"",src:`/api/outbox/${encodeURIComponent(bid)}/${encodeURIComponent(team)}/preview`});
+  const head=h("dl",{class:"kv",style:"margin-bottom:10px"},h("dt",{},"Kime"),h("dd",{},info.to),
+    ...(info.cc?[h("dt",{},"Bilgi"),h("dd",{},info.cc)]:[]),h("dt",{},"Konu"),h("dd",{},info.subject),h("dt",{},"Ek"),h("dd",{},"Zafiyetli envanter (CSV)"));
+  const foot = info.status==="pending" ? [h("button",{class:"btn danger",onclick:()=>rejectMail(bid,[team])},"Reddet"),
+      h("button",{class:"btn go",onclick:()=>approveMail(bid,[team],{[team]:info})},"Onayla ve gönder…")] : [];
+  modal(`E-posta önizleme — ${info.name}`, h("div",{},head,fr), foot);
+}
+function approveMail(bid, teams, infos){
+  const inp=h("input",{placeholder:"GÖNDER",style:"width:200px;font-weight:700"});
+  const send=h("button",{class:"btn go",disabled:true},"Gönder");
+  inp.oninput=()=>{ send.disabled=!["GÖNDER","GONDER"].includes(inp.value.trim().toLocaleUpperCase("tr")); };
+  const list=h("table",{},h("tr",{},h("th",{},"Ekip"),h("th",{},"Alıcılar"),h("th",{},"Bulgu"),h("th",{},"Acil")),
+    ...teams.map(t=>h("tr",{},h("td",{},infos[t].name),h("td",{},infos[t].to+(infos[t].cc?" · cc: "+infos[t].cc:"")),h("td",{},infos[t].count),h("td",{},infos[t].p1))));
+  send.onclick=async()=>{
+    send.disabled=true; send.textContent="Gönderiliyor…";
+    try{ const r=await api(`/api/outbox/${encodeURIComponent(bid)}/approve`,{method:"POST",json:{teams,confirm:inp.value.trim()}});
+      closeModal(); toast(r.results.join(" · "),7000); go("outbox"); }
+    catch(e){ toast("Hata: "+e.message,7000); send.disabled=false; send.textContent="Gönder"; }
+  };
+  modal("Gönderim onayı", h("div",{},h("div",{class:"warn"},"Aşağıdaki e-postalar SMTP üzerinden gerçek alıcılara gönderilecektir. Bu işlem geri alınamaz."),
+    list,h("p",{},"Onaylamak için kutuya ",h("b",{},"GÖNDER")," yazın:"),inp),[h("button",{class:"btn sec",onclick:closeModal},"Vazgeç"),send]);
+  setTimeout(()=>inp.focus(),50);
+}
+function rejectMail(bid, teams){
+  const reason=h("textarea",{rows:"3",style:"width:100%",placeholder:"Ret gerekçesi (isteğe bağlı)"});
+  modal("E-postayı reddet", h("div",{},h("p",{},`${teams.join(", ")} ekibine hazırlanan e-posta reddedilecek ve gönderilmeyecek.`),reason),
+    [h("button",{class:"btn sec",onclick:closeModal},"Vazgeç"),h("button",{class:"btn danger",onclick:async()=>{
+      try{ await api(`/api/outbox/${encodeURIComponent(bid)}/reject`,{method:"POST",json:{teams,reason:reason.value}}); closeModal(); toast("Reddedildi"); go("outbox"); }
+      catch(e){ toast("Hata: "+e.message); } }},"Reddet")]);
+}
+VIEWS.outbox = async ()=>{
+  const {batches} = await api("/api/outbox");
+  const root=h("div",{},h("h1",{},"Onay Kuyruğu"),h("p",{class:"sub"},"Hiçbir e-posta onayınız olmadan gönderilmez. Önizleyip onaylayın veya reddedin."));
+  if(!batches.length){ root.append(h("div",{class:"panel empty"},"Kuyrukta e-posta yok.")); return root; }
+  for(const b of batches){
+    const teams=Object.entries(b.teams);
+    const pend=teams.filter(([,i])=>i.status==="pending").map(([t])=>t);
+    const infos=Object.fromEntries(teams);
+    const tbl=h("table",{},h("tr",{},...["Ekip","Alıcılar","Konu","Bulgu","Acil","Durum",""].map(t=>h("th",{},t))),
+      ...teams.map(([t,i])=>h("tr",{},h("td",{},h("b",{},i.name)),h("td",{class:"small"},i.to,i.cc?h("div",{class:"muted"},"cc: "+i.cc):""),
+        h("td",{class:"small"},i.subject),h("td",{},i.count),h("td",{},i.p1?h("span",{class:"pill P1"},i.p1):"0"),
+        h("td",{},stPill(i.status),i.sent_at?h("div",{class:"small muted"},`${i.sent_at} · ${i.approved_by||""}`):"",i.error?h("div",{class:"small",style:"color:var(--p1)"},i.error):"",i.reason?h("div",{class:"small muted"},i.reason):""),
+        h("td",{},h("div",{class:"row"},h("button",{class:"btn sec",onclick:()=>previewMail(b.id,t,i)},"Önizle"),
+          (i.status==="pending"||i.status==="failed")?h("button",{class:"btn go",onclick:()=>approveMail(b.id,[t],infos)},"Onayla…"):"",
+          i.status==="pending"?h("button",{class:"btn danger",onclick:()=>rejectMail(b.id,[t])},"Reddet"):"")))));
+    root.append(h("div",{class:"panel"},h("div",{class:"row",style:"justify-content:space-between;margin-bottom:8px"},
+      h("h2",{style:"margin:0"},`Parti ${b.id}`),
+      h("div",{class:"row"},h("span",{class:"muted small"},"Oluşturma: "+b.created),
+        pend.length>1?h("button",{class:"btn go",onclick:()=>approveMail(b.id,pend,infos)},`Bekleyen ${pend.length} e-postayı onayla…`):"")),tbl));
+  }
+  return root;
+};
+
+// ---------- AYARLAR
+VIEWS.settings = async ()=>{
+  const c=await api("/api/config");
+  const root=h("div",{},h("h1",{},"Ayarlar"),h("p",{class:"sub"},"Yapılandırma dosyası: "+(c.config_path||"(varsayılan)")+" — değişiklikler bu dosyadan yapılır."));
+  const teams=h("table",{},h("tr",{},...["Anahtar","Ekip adı","E-posta","Bilgi (cc)","Min. önem","Olası dahil"].map(t=>h("th",{},t))),
+    ...Object.entries(c.teams||{}).map(([k,t])=>h("tr",{},h("td",{},k),h("td",{},t.name||k),h("td",{},(t.emails||[]).join(", ")),h("td",{},(t.cc||[]).join(", ")),
+      h("td",{},t.min_severity?SEV_TR[t.min_severity]:"Tümü"),h("td",{},t.include_possible===false?"Hayır":"Evet"))));
+  const rules=(arr)=>h("table",{},h("tr",{},h("th",{},"#"),h("th",{},"Koşul"),h("th",{},"Ekip")),
+    ...(arr||[]).map((r,i)=>h("tr",{},h("td",{},i+1),h("td",{},h("code",{},JSON.stringify(r.match))),h("td",{},r.team+(r.continue?" (devam)":"")))));
+  const tmTeam=h("select",{},...Object.keys(c.teams||{}).map(t=>h("option",{value:t},t)));
+  const tmInp=h("input",{placeholder:"GÖNDER",style:"width:130px"});
+  const tmBtn=h("button",{class:"btn",onclick:async()=>{
+    try{ const r=await api("/api/test-mail",{method:"POST",json:{team:tmTeam.value,confirm:tmInp.value.trim()}}); toast(r.results.join(" · ")); }
+    catch(e){ toast("Hata: "+e.message,6000); } }},"Test e-postası gönder");
+  const sm=c.smtp;
+  root.append(
+    h("div",{class:"panel"},h("h2",{},"Ekipler"),teams,h("p",{class:"small muted"},"Varsayılan ekip: "+(c.default_team||"-"))),
+    h("div",{class:"grid2"},h("div",{class:"panel"},h("h2",{},"Yönlendirme kuralları (envanterde ekip yoksa)"),rules(c.routing)),
+                            h("div",{class:"panel"},h("h2",{},"Her zaman bilgilendirilecekler"),rules(c.always_notify))),
+    h("div",{class:"grid2"},
+      h("div",{class:"panel"},h("h2",{},"SMTP"),h("dl",{class:"kv"},h("dt",{},"Sunucu"),h("dd",{},`${sm.host}:${sm.port} ${sm.ssl?"(SSL)":sm.starttls?"(STARTTLS)":""}`),
+        h("dt",{},"Gönderen"),h("dd",{},sm.from||"-"),h("dt",{},"Kullanıcı"),h("dd",{},sm.username||"-"),
+        h("dt",{},"Parola"),h("dd",{},sm.username?(sm.password_set?"Tanımlı ("+sm.password_env+")":"TANIMSIZ — "+sm.password_env+" ortam değişkenini ayarlayın"):"Gerekmiyor")),
+        h("div",{class:"row",style:"margin-top:12px"},tmTeam,tmInp,tmBtn),h("p",{class:"small muted"},"Test için kutuya GÖNDER yazın.")),
+      h("div",{class:"panel"},h("h2",{},"Aktif doğrulama ve bildirim"),h("dl",{class:"kv"},
+        h("dt",{},"İzinli ağlar"),h("dd",{},(c.active.allowed_networks||[]).join(", ")||"-"),
+        h("dt",{},"İzinli hostlar"),h("dd",{},(c.active.allowed_hosts||[]).join(", ")||"-"),
+        h("dt",{},"Kontrol eklentileri"),h("dd",{},c.active.checks_dir||"-"),
+        h("dt",{},"nuclei"),h("dd",{},`${c.active.nuclei.binary} · ${c.active.nuclei.templates_dir||"~/nuclei-templates"}`),
+        h("dt",{},"Kapatma süreleri"),h("dd",{},Object.entries((c.notify||{}).sla_days||{P1:2,P2:7,P3:30,P4:90}).map(([k,v])=>`${k}: ${v} gün`).join(" · ")),
+        h("dt",{},"Hatırlatma"),h("dd",{},((c.notify||{}).renotify_days||"-")+" gün"),
+        h("dt",{},"NVD API anahtarı"),h("dd",{},c.nvd_key_set?"Tanımlı":"Tanımsız")))));
+  return root;
+};
+
+go("dash");
+setInterval(()=>{ if(document.visibilityState==="visible") loadState().catch(()=>{}); },15000);
+</script>
+</body>
+</html>

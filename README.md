@@ -39,6 +39,27 @@ export GITHUB_TOKEN=...           # (isteğe bağlı) PoC araması için GitHub 
 Aktif doğrulama için (isteğe bağlı): [nuclei](https://github.com/projectdiscovery/nuclei) kurun ve
 `nuclei -update-templates` çalıştırın.
 
+## Web arayüzü
+
+```bash
+export CVESCAN_UI_PASSWORD='güçlü-bir-parola'     # tanımlanmazsa açılışta tek kullanımlık anahtar üretilir
+python -m cvescan ui -c config.yaml -i envanter.csv  # http://127.0.0.1:8765/
+```
+
+| Sekme | İçerik |
+|---|---|
+| **Panel** | Öncelik dağılımı, KEV sayısı, etkilenen varlık, ekip bazında dağılım, öne çıkan zafiyetler, onay bekleyen e-postalar |
+| **Bulgular** | Rapor geçmişi, öncelik/durum/ekip filtresi, arama, bulgu detayı (CVSS vektörü, KEV, EPSS, PoC, çözüm, kanıt), CSV/HTML rapor |
+| **Envanter** | CSV/JSON/YAML yükleme, boş şablon, ürün → NVD CPE eşlemesi ve tahmini eşleme uyarıları |
+| **Tarama** | Kapsam (yeni CVE / ürün bazlı), dönem, canlı sürüm keşfi, aktif doğrulama (nuclei + kontrol PoC'leri), canlı tarama günlüğü |
+| **Onay Kuyruğu** | Ekip e-postalarını önizleme, **GÖNDER** yazarak onaylama, gerekçeyle reddetme, gönderim geçmişi (kim/ne zaman) |
+| **Ayarlar** | Ekipler, yönlendirme kuralları, SMTP durumu, aktif test kapsamı, SLA süreleri, test e-postası |
+
+Güvenlik: varsayılan olarak yalnızca `127.0.0.1` dinlenir; ağa açmak için `--host 0.0.0.0 --tls-cert sertifika.pem
+--tls-key anahtar.pem` kullanın. Oturum çerezi HttpOnly/SameSite=Strict, tüm değişiklik isteklerinde CSRF
+anahtarı zorunlu; e-posta önizlemeleri sandbox içinde gösterilir. E-posta gönderimi sunucu tarafında da
+"GÖNDER" onayı olmadan yapılmaz.
+
 ## Hızlı deneme (çevrimdışı örnek veri ile)
 
 ```bash
@@ -46,6 +67,9 @@ python -m cvescan inventory -i examples/envanter.csv -c examples/config.yaml
 python -m cvescan scan -i examples/envanter.csv -c examples/config.yaml \
     --nvd-file examples/nvd_ornek.json --kev-file examples/kev_ornek.json --offline
 ```
+
+Arayüzde aynısı için: Tarama sekmesinde "Çevrimdışı" seçip "Çevrimdışı veri" alanlarına
+`examples/nvd_ornek.json` ve `examples/kev_ornek.json` yollarını girin.
 
 `out/` altında `rapor_*.html|csv|json` oluşur; ekip e-postaları `.cvescan/outbox/<parti>/` altında **onay kuyruğuna** alınır (gönderilmez).
 

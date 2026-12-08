@@ -13,7 +13,6 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
-from pathlib import Path
 
 from .mailtext import remediation_tr, risk_tr, severity_tr, summary_tr, vuln_type
 from .matcher import STATUS_TR, Finding

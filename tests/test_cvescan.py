@@ -355,3 +355,99 @@ class TestSafety(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestWebUI(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import http.client
+        from http.server import ThreadingHTTPServer
+        from cvescan import webui
+        cls.td = tempfile.TemporaryDirectory()
+        cfg = config.load(EX / "config.yaml")
+        cfg["data_dir"] = str(Path(cls.td.name) / "data")
+        cp = Path(cls.td.name) / "c.json"
+        cp.write_text(json.dumps(cfg))
+        cls.app = webui.App(str(cp), str(EX / "envanter.csv"), out_dir=str(Path(cls.td.name) / "out"),
+                            password="pw-test")
+        cls.srv = ThreadingHTTPServer(("127.0.0.1", 0), webui.make_handler(cls.app))
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls.port = cls.srv.server_port
+        cls.hc = http.client
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        cls.srv.server_close()
+        cls.td.cleanup()
+
+    def req(self, method, path, body=None, headers=None):
+        c = self.hc.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        c.request(method, path, body=body, headers=headers or {})
+        r = c.getresponse()
+        data = r.read()
+        c.close()
+        return r, data
+
+    def login(self):
+        r, _ = self.req("POST", "/login", "password=pw-test", {"Content-Type": "application/x-www-form-urlencoded"})
+        self.assertEqual(r.status, 303)
+        cookie = r.getheader("Set-Cookie").split(";")[0]
+        self.assertIn("HttpOnly", r.getheader("Set-Cookie"))
+        r, d = self.req("GET", "/api/state", headers={"Cookie": cookie})
+        return cookie, json.loads(d)["csrf"]
+
+    def test_auth_required_and_wrong_password(self):
+        r, _ = self.req("GET", "/api/state")
+        self.assertEqual(r.status, 401)
+        r, _ = self.req("POST", "/login", "password=yanlis", {"Content-Type": "application/x-www-form-urlencoded"})
+        self.assertEqual(r.status, 401)
+
+    def test_scan_and_approval_flow(self):
+        import time as _t
+        cookie, csrf = self.login()
+        h = {"Cookie": cookie, "Content-Type": "application/json"}
+        body = json.dumps({"nvd_file": str(EX / "nvd_ornek.json"), "kev_file": str(EX / "kev_ornek.json"),
+                           "offline": True})
+        r, _ = self.req("POST", "/api/scan", body, h)
+        self.assertEqual(r.status, 403)  # CSRF anahtarı yok
+        r, d = self.req("POST", "/api/scan", body, {**h, "X-CSRF-Token": csrf})
+        self.assertEqual(r.status, 200, d)
+        jid = json.loads(d)["id"]
+        for _ in range(100):
+            j = json.loads(self.req("GET", f"/api/jobs/{jid}", headers=h)[1])
+            if j["status"] != "running":
+                break
+            _t.sleep(0.1)
+        self.assertEqual(j["status"], "done", j["lines"])
+        rep = json.loads(self.req("GET", "/api/report", headers=h)[1])
+        self.assertEqual(len(rep["findings"]), 6)
+        b = json.loads(self.req("GET", "/api/outbox", headers=h)[1])["batches"][0]
+        bid = b["id"]
+        r, d = self.req("GET", f"/api/outbox/{bid}/web/preview", headers=h)
+        self.assertEqual(r.status, 200)
+        self.assertIn("sandbox", r.getheader("Content-Security-Policy"))
+        self.assertIn("Zafiyetli Envanter Listesi".encode(), d)
+        # onay metni olmadan gönderim reddedilir
+        with mock.patch.object(notify, "_connect", side_effect=AssertionError("onaysız gönderim")):
+            r, d = self.req("POST", f"/api/outbox/{bid}/approve", json.dumps({"teams": ["web"], "confirm": "evet"}),
+                            {**h, "X-CSRF-Token": csrf})
+        self.assertEqual(r.status, 400)
+        self.assertIn("GÖNDER", json.loads(d)["error"])
+        # doğru onayla gönderilir
+        FakeSMTP.sent = []
+        with mock.patch.object(notify, "_connect", return_value=FakeSMTP()):
+            r, d = self.req("POST", f"/api/outbox/{bid}/approve", json.dumps({"teams": ["web"], "confirm": "GÖNDER"}),
+                            {**h, "X-CSRF-Token": csrf})
+        self.assertEqual(r.status, 200, d)
+        self.assertEqual(len(FakeSMTP.sent), 1)
+        b = json.loads(self.req("GET", "/api/outbox", headers=h)[1])["batches"][0]
+        self.assertEqual(b["teams"]["web"]["status"], "sent")
+        self.assertEqual(b["teams"]["sistem"]["status"], "pending")
+
+    def test_path_traversal_blocked(self):
+        cookie, _ = self.login()
+        for p in ("/api/outbox/..%2f..%2fx/web/preview", "/api/outbox/20260101-000000/..%2fstate/preview",
+                  "/reports/../c.json"):
+            r, _ = self.req("GET", p, headers={"Cookie": cookie})
+            self.assertIn(r.status, (400, 404), p)
