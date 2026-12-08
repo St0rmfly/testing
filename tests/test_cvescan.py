@@ -32,6 +32,17 @@ class TestVersions(unittest.TestCase):
         self.assertEqual(V.split_update("8.0"), ("8.0", None))
 
 
+class TestInventoryEncoding(unittest.TestCase):
+    def test_cp1254_semicolon_csv(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td, "env.csv")
+            p.write_bytes("asset_id;hostname;product;version;notes\nW1;web01;PHP;8.1.25;Müşteri portalı\n"
+                          .encode("cp1254"))
+            a = inventory.load(p, inventory.load_aliases())
+            self.assertEqual(a[0].components[0].version, "8.1.25")
+            self.assertEqual(a[0].notes, "Müşteri portalı")
+
+
 class TestCPE(unittest.TestCase):
     def setUp(self):
         self.aliases = inventory.load_aliases()

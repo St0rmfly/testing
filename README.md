@@ -25,6 +25,8 @@ bulguları **önceden tanımlanmış ekiplere e-posta ile** iletir.
  [route + notify] ekip kuralları → HTML e-posta + CSV eki → SMTP   |  rapor (HTML/CSV/JSON)
 ```
 
+> **İlk kez kuruyorsanız:** adım adım anlatım için [KURULUM.md](KURULUM.md) dosyasına bakın.
+
 Yalnızca Python standart kütüphanesi kullanır (Python ≥ 3.9). YAML config için `pyyaml` gerekir.
 
 ## Kurulum

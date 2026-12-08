@@ -165,7 +165,17 @@ def cmd_ui(args):
     return 0
 
 
+def _utf8_console():
+    # Windows'ta çıktı dosyaya yönlendirildiğinde (zamanlanmış görev) Türkçe/özel karakter hatası olmasın
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
 def main(argv=None):
+    _utf8_console()
     p = argparse.ArgumentParser(prog="cvescan", description="Envanter tabanlı CVE etki analizi ve ekip bildirimi")
     p.add_argument("-v", "--verbose", action="store_true")
     sub = p.add_subparsers(dest="cmd", required=True)

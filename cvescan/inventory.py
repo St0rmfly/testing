@@ -164,7 +164,11 @@ def load(path: str | Path, aliases: dict) -> list[Asset]:
 
 def _load_csv(path: Path, aliases: dict) -> list[Asset]:
     raw = path.read_bytes()
-    text = raw.decode("utf-8-sig", errors="replace")
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        # Türkçe Windows/Excel "CSV (virgülle ayrılmış)" kaydı Windows-1254 kodlamasıyla gelir
+        text = raw.decode("cp1254", errors="replace")
     sample = text[:4096]
     try:
         dialect = csv.Sniffer().sniff(sample, delimiters=",;\t")
