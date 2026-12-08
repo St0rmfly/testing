@@ -42,11 +42,14 @@ class State:
         return False, "daha önce bildirildi"
 
     def mark(self, finding, team: str):
+        self.mark_raw(*finding.key, team, finding.priority, finding.status)
+
+    def mark_raw(self, asset_id, component, cve_id, team, priority, status):
         now = _now().isoformat()
         self.db.execute(
             "INSERT INTO notifications VALUES (?,?,?,?,?,?,?,?,1) ON CONFLICT(asset_id, component, cve_id, team) "
             "DO UPDATE SET priority=excluded.priority, status=excluded.status, last_notified=excluded.last_notified, "
-            "times=times+1", (*finding.key, team, finding.priority, finding.status, now, now))
+            "times=times+1", (asset_id, component, cve_id, team, priority, status, now, now))
         self.db.commit()
 
     def get_meta(self, key: str) -> str | None:

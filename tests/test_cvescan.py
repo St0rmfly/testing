@@ -6,7 +6,9 @@ import threading
 import unittest
 from pathlib import Path
 
-from cvescan import active, cli, config, cpe, discovery, inventory, matcher, notify, nvd
+from unittest import mock
+
+from cvescan import active, cli, config, cpe, discovery, inventory, matcher, notify, nvd, outbox
 from cvescan import versions as V
 from cvescan.state import State
 
@@ -126,7 +128,9 @@ class TestNotifyState(unittest.TestCase):
         aliases = inventory.load_aliases(cfg["aliases"])
         assets = inventory.load(EX / "envanter.csv", aliases)
         findings = matcher.match_all(nvd.load_file(EX / "nvd_ornek.json"), assets)
+        kev = {v["cveID"]: v for v in json.loads((EX / "kev_ornek.json").read_text())["vulnerabilities"]}
         for f in findings:
+            f.cve.kev = kev.get(f.cve.id)
             matcher.prioritize(f)
         notify.route(findings, cfg)
         with tempfile.TemporaryDirectory() as td:
@@ -141,12 +145,12 @@ class TestNotifyState(unittest.TestCase):
             html = web.get_body(("html",)).get_content()
             self.assertIn("CVE-2024-4577", html)
             self.assertIn("&gt;= 8.1.29", html)
-            res = notify.send(msgs, cfg, dry_run=True, out_dir=td)
-            self.assertTrue(all(r.startswith("[DRY-RUN]") for r in res))
-            eml = list((Path(td) / "mails").glob("*.eml"))
-            self.assertEqual(len(eml), len(msgs))
-            parsed = email.message_from_bytes(eml[0].read_bytes())
-            self.assertTrue(any(p.get_filename() for p in parsed.walk()))
+            for kw in ("Sayın Web / Uygulama Sunucuları Ekibi Yetkilileri", "Zafiyetli Envanter Listesi",
+                       "Zafiyet Nedir?", "Risk", "Çözüm / Kapatma Adımları", "Geçici önlem",
+                       "Uzaktan Kod Çalıştırma", "CISA Bilinen İstismar", "web01.kurum.local", "10.10.1.11",
+                       "Saygılarımızla", "Sizden Beklenen Aksiyonlar"):
+                self.assertIn(kw, html)
+            self.assertTrue(any(p.get_filename() for p in web.walk()))
             # gönderildi olarak işaretle -> tekrar mail oluşmamalı
             for t, _, fl in msgs:
                 for f in fl:
@@ -239,11 +243,114 @@ class TestCLI(unittest.TestCase):
             cfg_path.write_text(json.dumps(cfg))
             rc = cli.main(["scan", "-i", str(EX / "envanter.csv"), "-c", str(cfg_path), "--out", td,
                            "--nvd-file", str(EX / "nvd_ornek.json"), "--kev-file", str(EX / "kev_ornek.json"),
-                           "--offline"])
+                           "--offline", "--no-prompt"])
             self.assertEqual(rc, 2)
             rep = json.loads(next(Path(td).glob("rapor_*.json")).read_text())
             self.assertEqual(len(rep["findings"]), 6)
-            self.assertTrue(list((Path(td) / "mails").glob("*.eml")))
+            batches = outbox.list_batches(Path(td) / "data")
+            self.assertEqual(len(batches), 1)
+            self.assertTrue(all(t["status"] == "pending" for t in batches[0]["teams"].values()))
+
+
+class FakeSMTP:
+    sent = []
+
+    def send_message(self, msg):
+        FakeSMTP.sent.append(msg)
+
+    def quit(self):
+        pass
+
+
+class TestOutbox(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.addCleanup(self.td.cleanup)
+        self.cfg = config.load(EX / "config.yaml")
+        aliases = inventory.load_aliases(self.cfg["aliases"])
+        assets = inventory.load(EX / "envanter.csv", aliases)
+        self.findings = matcher.match_all(nvd.load_file(EX / "nvd_ornek.json"), assets)
+        for f in self.findings:
+            matcher.prioritize(f)
+        notify.route(self.findings, self.cfg)
+        self.state = State(Path(self.td.name) / "s.db")
+        self.addCleanup(self.state.db.close)
+        FakeSMTP.sent = []
+
+    def _batch(self):
+        msgs = notify.build_messages(self.findings, self.cfg, state=self.state)
+        return outbox.create_batch(msgs, self.cfg, self.td.name, report="r.html")
+
+    def test_nothing_sent_without_approval(self):
+        with mock.patch.object(notify, "_connect", side_effect=AssertionError("onaysız gönderim!")):
+            b = self._batch()
+            self.assertTrue(all(t["status"] == "pending" for t in b["teams"].values()))
+            # etkileşimli: boş yanıt = beklet, 'e' sonra yanlış onay metni = gönderme
+            answers = iter(["", "e", "hayir", "r", "t"])
+            res = outbox.interactive_review(b, self.cfg, self.td.name, self.state, ask=lambda _: next(answers))
+        self.assertTrue(any("BEKLİYOR" in r for r in res))
+        self.assertTrue(any("REDDEDİLDİ" in r for r in res))
+        self.assertFalse(any("GÖNDERİLDİ" in r for r in res))
+
+    def test_approve_sends_and_marks(self):
+        b = self._batch()
+        with mock.patch.object(notify, "_connect", return_value=FakeSMTP()):
+            res = outbox.approve(outbox.load(self.td.name, "last"), ["web"], self.cfg, self.td.name, self.state)
+        self.assertEqual(len(FakeSMTP.sent), 1)
+        self.assertIn("GÖNDERİLDİ", res[0])
+        b2 = outbox.load(self.td.name, b["id"])
+        self.assertEqual(b2["teams"]["web"]["status"], "sent")
+        self.assertEqual(b2["teams"]["sistem"]["status"], "pending")
+        # gönderilen web bulguları tekrar kuyruğa girmez
+        msgs = notify.build_messages(self.findings, self.cfg, state=self.state)
+        self.assertNotIn("web", [t for t, _, _ in msgs])
+        # tekrar onay gönderim yapmaz
+        with mock.patch.object(notify, "_connect", return_value=FakeSMTP()):
+            res = outbox.approve(b2, ["web"], self.cfg, self.td.name, self.state)
+        self.assertIn("ATLANDI", res[0])
+
+    def test_interactive_send_requires_typed_confirmation(self):
+        b = self._batch()
+        answers = iter(["e", "GÖNDER"] + ["t"] * 10)
+        with mock.patch.object(notify, "_connect", return_value=FakeSMTP()):
+            res = outbox.interactive_review(b, self.cfg, self.td.name, self.state, ask=lambda _: next(answers))
+        self.assertEqual(len(FakeSMTP.sent), 1)
+        self.assertTrue(res[0].startswith("[GÖNDERİLDİ]"))
+
+    def test_new_batch_supersedes_pending(self):
+        b1 = self._batch()
+        b2 = self._batch()
+        self.assertNotEqual(b1["id"], b2["id"])
+        old = outbox.load(self.td.name, b1["id"])
+        self.assertTrue(all(t["status"] == "superseded" for t in old["teams"].values()))
+
+
+class TestSafety(unittest.TestCase):
+    def test_unsafe_plugin_not_loaded(self):
+        with tempfile.TemporaryDirectory() as td:
+            Path(td, "bad.py").write_text(
+                "from cvescan.active import Check\nclass X(Check):\n    cve_ids=['CVE-1']\nCHECKS=[X()]\n")
+            Path(td, "good.py").write_text(
+                "from cvescan.active import Check\nclass Y(Check):\n    cve_ids=['CVE-1']\n"
+                "    non_destructive=True\nCHECKS=[Y()]\n")
+            names = [type(c).__name__ for c in active.load_plugins(td)]
+        self.assertEqual(names, ["Y"])
+
+    def test_nuclei_template_filter(self):
+        with tempfile.TemporaryDirectory() as td:
+            safe = Path(td, "CVE-2021-1.yaml")
+            safe.write_text("id: CVE-2021-1\ninfo:\n  tags: cve,cve2021,vmware\nhttp:\n  - method: GET\n")
+            bad = Path(td, "CVE-2021-2.yaml")
+            bad.write_text("id: CVE-2021-2\ninfo:\n  tags: cve,rce,intrusive\nhttp:\n  - method: POST\n")
+            code = Path(td, "CVE-2021-3.yaml")
+            code.write_text("id: CVE-2021-3\ninfo:\n  tags: cve\ncode:\n  - engine: [sh]\n")
+            self.assertTrue(active.template_is_safe(safe)[0])
+            self.assertFalse(active.template_is_safe(bad)[0])
+            self.assertFalse(active.template_is_safe(code)[0])
+            n = active.Nuclei(binary="/bin/false", templates_dir=td)
+            r = n.run(bad, "https://x")
+            self.assertIsNone(r.vulnerable)
+            self.assertIn("çalıştırılmadı", r.evidence)
 
 
 if __name__ == "__main__":

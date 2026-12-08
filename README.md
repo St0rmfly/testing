@@ -47,35 +47,41 @@ python -m cvescan scan -i examples/envanter.csv -c examples/config.yaml \
     --nvd-file examples/nvd_ornek.json --kev-file examples/kev_ornek.json --offline
 ```
 
-`out/` altında `rapor_*.html|csv|json` ve `out/mails/*.eml` (ekip başına gönderilecek e-postalar) oluşur.
+`out/` altında `rapor_*.html|csv|json` oluşur; ekip e-postaları `.cvescan/outbox/<parti>/` altında **onay kuyruğuna** alınır (gönderilmez).
 
 ## Gerçek kullanım
 
 ```bash
-# Son 7 günde yayımlanan/güncellenen CVE'ler; e-postalar dry-run (.eml olarak kaydedilir)
+# Son 7 günde yayımlanan/güncellenen CVE'ler; tarama sonunda ekip ekip gönderim onayı sorulur
 python -m cvescan scan -i envanter.csv -c config.yaml --days 7
 
-# Zamanlanmış görev: son başarılı taramadan beri olanlar, e-postaları gönder
-python -m cvescan scan -i envanter.csv -c config.yaml --since-last --send
+# Zamanlanmış görev: son taramadan beri olanlar; onay sorulmaz, e-postalar kuyrukta bekler
+python -m cvescan scan -i envanter.csv -c config.yaml --since-last --no-prompt
+
+# Onay kuyruğu
+python -m cvescan outbox list -c config.yaml                     # partiler ve durumları
+python -m cvescan outbox show [PARTI] -c config.yaml             # alıcı, konu, bulgular, HTML önizleme yolu
+python -m cvescan outbox approve [PARTI] -c config.yaml [--team web]   # 'GÖNDER' yazılarak onaylanır
+python -m cvescan outbox reject [PARTI] -c config.yaml --reason "..."
 
 # İlk kurulum / taban tarama: envanterdeki ürünleri etkileyen TÜM bilinen CVE'ler
 python -m cvescan scan -i envanter.csv -c config.yaml --mode product --min-severity HIGH
 
 # Canlı sürüm keşfi + aktif doğrulama (yalnızca active.allowed_networks içindeki hedefler)
-python -m cvescan scan -i envanter.csv -c config.yaml --days 7 --discover --active --send
+python -m cvescan scan -i envanter.csv -c config.yaml --days 7 --discover --active
 
 # Sadece sürüm keşfi yapıp güncel envanter üret
 python -m cvescan discover -i envanter.csv -c config.yaml -o envanter_guncel.csv
 
 # SMTP testi
-python -m cvescan test-mail -c config.yaml --team web --send
+python -m cvescan test-mail -c config.yaml --team web     # gönderim öncesi onay ister
 ```
 
 Çıkış kodları: `0` bulgu yok, `1` bulgu var, `2` en az bir P1 (acil) bulgu var — izleme/CI için.
 
 Örnek cron (her gün 07:30):
 ```
-30 7 * * * cd /opt/cvescan && python -m cvescan scan -i envanter.csv -c config.yaml --since-last --send >> cvescan.log 2>&1
+30 7 * * * cd /opt/cvescan && python -m cvescan scan -i envanter.csv -c config.yaml --since-last --no-prompt >> cvescan.log 2>&1
 ```
 
 ## Envanter biçimi
@@ -127,24 +133,25 @@ aktif testte iz bulunamadı).
 **P2** (7 gün) CVSS≥7, EPSS≥0.1 · **P3** (30 gün) CVSS≥4 veya henüz puanlanmamış · **P4** (90 gün).
 Varlık kritikliği yüksek/kritik ise bir kademe yükselir; "Olası" bulgular (KEV değilse) bir kademe düşer.
 
-## Aktif doğrulama (PoC) — güvenlik ilkeleri
+## Aktif doğrulama (PoC) — yalnızca kontrol yapan testler
 
-`--active` verildiğinde, sürüm eşleşmesi bulunan CVE'ler hedef üzerinde test edilir:
+`--active` verildiğinde, sürüm eşleşmesi bulunan CVE'ler hedef üzerinde **sadece iki yolla** test edilir:
 
-1. **nuclei şablonları**: `nuclei-templates` içinde `CVE-XXXX-YYYY.yaml` varsa yalnızca o şablon,
-   yalnızca o varlığın `targets` adreslerine karşı çalıştırılır.
-2. **Kurum içi kontrol eklentileri** (`checks/*.py`): internetten bulunan PoC'lerin **sadece tespit
-   kısmı** alınarak yazılmış zararsız kontroller. Örnek: `checks/cve_2021_21972_vcenter.py`
-   (yalnızca GET isteği; dosya yüklemez, komut çalıştırmaz).
+1. **nuclei CVE şablonları**: `nuclei-templates` içinde `CVE-XXXX-YYYY.yaml` varsa yalnızca o şablon,
+   yalnızca o varlığın `targets` adreslerine karşı çalıştırılır. Şu şablonlar **çalıştırılmaz**:
+   `intrusive`, `dos`, `fuzz`, `bruteforce`, `default-login` etiketliler ve `code`, `headless`,
+   `javascript` protokolü içerenler (şablon dosyası çalıştırılmadan önce incelenir, ayrıca nuclei'ye
+   `-etags` ile aynı liste verilir).
+2. **Kontrol PoC eklentileri** (`checks/*.py`): internetten bulunan PoC'lerin **yalnızca tespit kısmı**
+   alınarak yazılmış kontroller. Eklenti sınıfında `non_destructive = True` beyanı yoksa **yüklenmez**.
+   Örnek: `checks/cve_2021_21972_vcenter.py` (yalnızca GET; dosya yüklemez, komut çalıştırmaz).
 
-Bilinçli tasarım kararları:
-- İnternetten indirilen PoC/exploit kodu **otomatik çalıştırılmaz**. GitHub'daki PoC depolarının
-  önemli bir kısmı sahte ya da zararlı yazılım içerir; ayrıca çoğu PoC tespit değil istismar yapar
-  (servis çökmesi, dosya yazma). Bulunan PoC bağlantıları rapora ve e-postaya eklenir ve önceliği
-  artırır; doğrulama için gözden geçirilip `checks/` altına eklenmelidir.
+Diğer ilkeler:
+- İnternetten indirilen PoC/exploit kodu **otomatik çalıştırılmaz** (bir kısmı sahte/zararlıdır, çoğu
+  tespit yerine istismar yapar). Bulunan PoC bağlantıları rapora/e-postaya eklenir ve önceliği artırır.
 - Aktif testler yalnızca `active.allowed_networks` / `allowed_hosts` içindeki hedeflere yapılır;
   liste boşsa hiçbir hedef test edilmez. Taramadan önce yazılı onay/kapsam alınmalıdır.
-- Aktif testte eşleşme bulunmaması, sürümle eşleşmiş bir bulguyu kapatmaz (şablon/koşul farkları olabilir).
+- Aktif testte eşleşme bulunmaması, sürümle eşleşmiş bir bulguyu kapatmaz.
 
 ### Yeni kontrol eklentisi
 
@@ -154,6 +161,7 @@ from cvescan.active import Check, CheckResult
 
 class MyCheck(Check):
     name = "urun-xyz"
+    non_destructive = True     # zorunlu: yalnızca tespit yapıldığının beyanı
     cve_ids = ["CVE-2026-12345"]
     def run(self, target, finding):
         status, headers, body = http.request(target + "/version", verify_tls=False, retries=0, direct=True)
@@ -174,16 +182,42 @@ envanter/CMDB/SCCM/WSUS dışa aktarımı önerilir.)
 
 ## E-posta bildirimleri
 
+### İçerik
+Her ekibe tek bir kurumsal e-posta hazırlanır (`config.yaml → mail` ile metinler özelleştirilebilir):
+
+1. **Selamlama ve giriş** — "Sayın {Ekip} Yetkilileri," + taramanın amacı ve talep
+2. **Özet** — öncelik bazında bulgu sayısı, kapatma süresi ve hedef tarih (`notify.sla_days`)
+3. **Zafiyetli Envanter Listesi (tablo)** — sunucu, IP, kritiklik, bileşen, mevcut sürüm, CVE, CVSS,
+   öncelik, durum, hedef sürüm, son tarih. Aynı tablo Excel uyumlu **CSV eki** olarak da eklenir.
+4. **Zafiyet Detayları** (her CVE için):
+   - *Zafiyet Nedir?* — zafiyet türü (RCE, kimlik doğrulama atlatma, SQLi …) ve istismar koşulları
+     (CVSS vektöründen Türkçe), altında orijinal NVD açıklaması
+   - *Risk* — CVSS, etki (gizlilik/bütünlük/erişilebilirlik), CISA KEV / fidye yazılımı kullanımı,
+     herkese açık PoC sayısı, EPSS olasılığı, etkilenen sistem sayısı
+   - *Etkilenen Sistemler*
+   - *Çözüm / Kapatma Adımları* — hedef sürüm, üretici bülteni, CISA önerilen aksiyon, yama hemen
+     uygulanamazsa zafiyet türüne göre geçici önlem, kapatma bildirimi
+   - *Hedef Kapatma Tarihi*, *Tespit Kanıtı* (aktif testten), *Referans*
+5. **Sizden Beklenen Aksiyonlar**, kapanış, imza, gizlilik notu
+
+### Gönderim onayı
+**Hiçbir e-posta onay verilmeden gönderilmez.**
+- `scan` e-postaları `.cvescan/outbox/<parti>/` altına kaydeder (`.eml` + HTML önizleme + `manifest.json`).
+- Terminalden çalıştırıldıysa tarama sonunda her ekip için alıcılar, konu ve bulgu listesi gösterilir;
+  `e` seçilip ardından **`GÖNDER`** yazılırsa o ekibin e-postası gönderilir. Varsayılan yanıt "beklet"tir.
+- Cron vb. etkileşimsiz çalışmada (`--no-prompt` veya terminal yoksa) e-postalar kuyrukta bekler;
+  `cvescan outbox approve` ile (yine `GÖNDER` onayıyla) gönderilir veya `outbox reject` ile reddedilir.
+- Onaylayan kullanıcı, zaman ve sonuç `manifest.json`'a kaydedilir. Yeni tarama yeni bir parti
+  oluşturduğunda onay bekleyen eski parti "yenisiyle değiştirildi" olarak kapanır.
+
+### Yönlendirme ve tekrar bildirim
 - `teams`: ekip adı, `emails`, `cc`, `min_severity`, `include_possible`
 - `routing`: envanterde `team` yoksa ilk eşleşen kural (alanlar: `category`, `product`, `vendor`,
   `tags`, `hostname`, `criticality`, `min_cvss`, `kev`, `priority`; glob desteklenir, `continue: true`)
 - `always_notify`: ek olarak bilgilendirilecek ekipler (ör. KEV ve P1 → SOME)
 - `default_team`: hiçbir kurala uymayanlar
-- Her ekibe tek, önceliğe göre sıralı bir HTML e-posta + Excel uyumlu CSV eki gönderilir.
-- **Tekrar bildirim engeli**: gönderilen bulgular `.cvescan/state.db`'ye kaydedilir; aynı bulgu
-  tekrar gönderilmez. Öncelik yükselirse, durum değişirse (ör. aktif testte doğrulandı) veya
-  `renotify_days` geçmişse hatırlatma gönderilir. `--force` ile hepsi tekrar gönderilir.
-- Varsayılan **dry-run**: e-postalar `out/mails/*.eml` olarak kaydedilir; `--send` ile gönderilir.
+- Gönderilen bulgular `.cvescan/state.db`'ye kaydedilir; aynı bulgu tekrar kuyruğa alınmaz. Öncelik
+  yükselirse, durum değişirse veya `renotify_days` geçmişse hatırlatma hazırlanır. `--force` ile hepsi.
 
 ## Testler
 

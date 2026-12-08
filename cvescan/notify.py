@@ -10,17 +10,19 @@ import os
 import smtplib
 import ssl
 from collections import defaultdict
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 from pathlib import Path
 
+from .mailtext import remediation_tr, risk_tr, severity_tr, summary_tr, vuln_type
 from .matcher import STATUS_TR, Finding
 
 log = logging.getLogger("cvescan")
 
 PRIO_TR = {"P1": "ACİL (P1)", "P2": "Yüksek (P2)", "P3": "Orta (P3)", "P4": "Düşük (P4)"}
 PRIO_SLA = {"P1": "48 saat", "P2": "7 gün", "P3": "30 gün", "P4": "90 gün"}
+PRIO_SLA_DAYS = {"P1": 2, "P2": 7, "P3": 30, "P4": 90}
 PRIO_COLOR = {"P1": "#b00020", "P2": "#e65100", "P3": "#b28900", "P4": "#546e7a"}
 
 
@@ -103,60 +105,171 @@ def _esc(s):
     return html.escape(str(s if s is not None else ""))
 
 
+TD = "border:1px solid #c9ced6;padding:6px 8px;vertical-align:top"
+TH = TD + ";background:#1f3864;color:#fff;text-align:left;font-weight:600"
+PRIO_BG = {"P1": "#fde7e9", "P2": "#fff1e0", "P3": "#fff9db", "P4": "#eef2f5"}
+
+DEFAULT_MAIL = {
+    "greeting": "Sayın {team} Yetkilileri,",
+    "intro": ("{org} Bilgi Güvenliği birimi tarafından gerçekleştirilen periyodik zafiyet taraması sonucunda, "
+              "sorumluluğunuzda bulunan sistemlerde aşağıda ayrıntıları sunulan güvenlik zafiyetleri tespit "
+              "edilmiştir. Kurumumuz bilgi güvenliği politikaları gereği, söz konusu zafiyetlerin belirtilen hedef "
+              "tarihlere kadar giderilmesini ve sonucun tarafımıza bildirilmesini rica ederiz."),
+    "closing": "Bilgilerinize sunar, desteğiniz için teşekkür ederiz.",
+    "regards": "Saygılarımızla,",
+    "signature": "Bilgi Güvenliği Birimi",
+    "contact": "",
+    "confidentiality": ("Bu e-posta ve ekleri kuruma ait gizli bilgiler içermektedir. Zafiyet bilgileri yalnızca "
+                        "ilgili sistem sorumlularıyla paylaşılmalı, kurum dışına iletilmemelidir."),
+}
+
+
+def mail_texts(cfg: dict) -> dict:
+    m = dict(DEFAULT_MAIL)
+    if cfg.get("signature"):
+        m["signature"] = cfg["signature"]
+    m.update({k: v for k, v in (cfg.get("mail") or {}).items() if v is not None})
+    return m
+
+
+def sla_text(priority: str, cfg: dict) -> str:
+    days = int((cfg.get("notify", {}).get("sla_days") or {}).get(priority, PRIO_SLA_DAYS[priority]))
+    return "48 saat" if days == 2 else ("24 saat" if days == 1 else f"{days} gün")
+
+
+def due_date(priority: str, cfg: dict, start: date | None = None) -> date:
+    days = (cfg.get("notify", {}).get("sla_days") or {}).get(priority, PRIO_SLA_DAYS[priority])
+    return (start or date.today()) + timedelta(days=int(days))
+
+
+def _group_by_cve(findings):
+    groups: dict[str, list[Finding]] = {}
+    for f in findings:
+        groups.setdefault(f.cve.id, []).append(f)
+    return groups
+
+
 def render_html(team_name: str, findings: list[Finding], cfg: dict) -> str:
+    t = mail_texts(cfg)
     org = cfg.get("organization", "Kurum")
+    fmt = {"team": team_name, "org": org}
     counts = defaultdict(int)
     for f in findings:
         counts[f.priority] += 1
-    rows = []
-    for f in findings:
+
+    # --- Özet tablosu
+    summary_rows = "".join(
+        f"<tr style='background:{PRIO_BG[p]}'><td style='{TD}'><b style='color:{PRIO_COLOR[p]}'>{PRIO_TR[p]}</b></td>"
+        f"<td style='{TD};text-align:center'>{counts[p]}</td><td style='{TD}'>{sla_text(p, cfg)}</td>"
+        f"<td style='{TD}'>{due_date(p, cfg):%d.%m.%Y}</td></tr>"
+        for p in ("P1", "P2", "P3", "P4") if counts[p])
+
+    # --- Zafiyetli envanter tablosu
+    inv_rows = []
+    for i, f in enumerate(findings, 1):
         c = f.cve
-        badges = []
-        if c.kev:
-            badges.append(f"<b style='color:#b00020'>CISA KEV — aktif istismar ediliyor"
-                          f"{' (fidye yazılımı)' if c.kev.get('knownRansomwareCampaignUse') == 'Known' else ''}</b>")
-        if c.pocs:
-            badges.append(f"Herkese açık PoC: {len(c.pocs)} (<a href='{_esc(c.pocs[0]['url'])}'>örnek</a>)")
-        if c.epss is not None:
-            badges.append(f"EPSS: %{c.epss*100:.1f}")
-        fix = ", ".join(f.fix) if f.fix else "Üretici bültenine bakınız"
-        adv = "".join(f"<br><a href='{_esc(u)}'>{_esc(u[:70])}</a>" for u in c.advisory_links(3))
-        ev = "".join(f"<br><small>{_esc(e)}</small>" for e in f.evidence)
-        rows.append(f"""
-<tr>
- <td style='border:1px solid #ddd;padding:6px;color:{PRIO_COLOR[f.priority]}'><b>{PRIO_TR[f.priority]}</b><br><small>SLA: {PRIO_SLA[f.priority]}</small></td>
- <td style='border:1px solid #ddd;padding:6px'><b>{_esc(f.asset.label())}</b><br>{_esc(f.asset.ip)}<br><small>kritiklik: {_esc(f.asset.criticality)}</small></td>
- <td style='border:1px solid #ddd;padding:6px'>{_esc(f.component.display())}</td>
- <td style='border:1px solid #ddd;padding:6px'><a href='{c.url}'><b>{c.id}</b></a><br>CVSS {_esc(c.cvss)} ({_esc(c.severity)})<br><small>{'<br>'.join(badges)}</small></td>
- <td style='border:1px solid #ddd;padding:6px'>{_esc(STATUS_TR.get(f.status, f.status))}{ev}</td>
- <td style='border:1px solid #ddd;padding:6px'>Önerilen sürüm: <b>{_esc(fix)}</b>{adv}</td>
-</tr>
-<tr><td colspan='6' style='border:1px solid #ddd;padding:6px;font-size:12px;color:#444'>{_esc(c.description[:600])}</td></tr>""")
-    summary = " · ".join(f"{PRIO_TR[p]}: {counts[p]}" for p in ("P1", "P2", "P3", "P4") if counts[p])
-    return f"""<html><body style='font-family:Segoe UI,Arial,sans-serif;font-size:14px'>
-<p>Merhaba {_esc(team_name)},</p>
-<p>{_esc(org)} envanterinde sorumluluğunuzdaki sistemlerde aşağıdaki güvenlik zafiyetleri tespit edilmiştir.
-Lütfen belirtilen süreler içinde ilgili güncellemeleri/yamaları uygulayınız ve kapatma durumunu bildiriniz.</p>
-<p><b>Özet:</b> {summary} (toplam {len(findings)} bulgu)</p>
+        kev = " <b style='color:#b00020'>[KEV]</b>" if c.kev else ""
+        inv_rows.append(
+            f"<tr style='background:{PRIO_BG[f.priority]}'>"
+            f"<td style='{TD};text-align:center'>{i}</td>"
+            f"<td style='{TD}'><b>{_esc(f.asset.hostname or f.asset.asset_id)}</b></td>"
+            f"<td style='{TD}'>{_esc(f.asset.ip)}</td>"
+            f"<td style='{TD}'>{_esc(f.asset.criticality)}</td>"
+            f"<td style='{TD}'>{_esc(f.component.name)}</td>"
+            f"<td style='{TD}'>{_esc(f.component.version or '?')}{(' ' + _esc(f.component.update)) if f.component.update else ''}</td>"
+            f"<td style='{TD}'><a href='{c.url}'>{c.id}</a>{kev}</td>"
+            f"<td style='{TD}'>{_esc(c.cvss if c.cvss is not None else '-')} {_esc(severity_tr(c.severity))}</td>"
+            f"<td style='{TD};color:{PRIO_COLOR[f.priority]}'><b>{f.priority}</b></td>"
+            f"<td style='{TD}'>{_esc(STATUS_TR.get(f.status, f.status))}</td>"
+            f"<td style='{TD}'>{_esc(', '.join(f.fix) or 'Üretici bülteni')}</td>"
+            f"<td style='{TD}'>{due_date(f.priority, cfg):%d.%m.%Y}</td></tr>")
+    inv_head = "".join(f"<th style='{TH}'>{h}</th>" for h in
+                       ("#", "Sunucu / Varlık", "IP Adresi", "Kritiklik", "Bileşen", "Mevcut Sürüm", "CVE",
+                        "CVSS", "Öncelik", "Durum", "Hedef Sürüm", "Son Tarih"))
+
+    # --- Zafiyet detayları (CVE başına)
+    details = []
+    for n, (cid, fl) in enumerate(_group_by_cve(findings).items(), 1):
+        c = fl[0].cve
+        product = fl[0].component.name
+        vtype, _ = vuln_type(c)
+        fixes = list(dict.fromkeys(x for f in fl for x in f.fix))
+        hosts = ", ".join(_esc(f"{f.asset.label()} ({f.component.display()})") for f in fl)
+        steps = "".join(f"<li style='margin-bottom:4px'>{s}</li>" for s in remediation_tr(c, product, fixes))
+        evidence = list(dict.fromkeys(e for f in fl for e in f.evidence))
+        prio = min(f.priority for f in fl)
+        ev_html = ("<tr><td style='" + TD + ";width:170px;background:#f4f6f9'><b>Tespit Kanıtı</b></td><td style='"
+                   + TD + "'>" + "<br>".join(_esc(e) for e in evidence) + "</td></tr>") if evidence else ""
+        details.append(f"""
+<h3 style='font-size:15px;color:#1f3864;margin:22px 0 6px'>{n}. {c.id} — {_esc(vtype)} ({_esc(product)})
+ <span style='color:{PRIO_COLOR[prio]};font-size:13px'>[{PRIO_TR[prio]}]</span></h3>
+<table style='border-collapse:collapse;width:100%;font-size:13px'>
+<tr><td style='{TD};width:170px;background:#f4f6f9'><b>Zafiyet Nedir?</b></td><td style='{TD}'>{summary_tr(c, product)}
+ <br><span style='color:#666;font-size:12px'><i>Üretici/NVD açıklaması:</i> {_esc(c.description[:700])}</span></td></tr>
+<tr><td style='{TD};background:#f4f6f9'><b>Risk</b></td><td style='{TD}'>{risk_tr(c, len(fl))}</td></tr>
+<tr><td style='{TD};background:#f4f6f9'><b>Etkilenen Sistemler</b></td><td style='{TD}'>{hosts}</td></tr>
+<tr><td style='{TD};background:#f4f6f9'><b>Çözüm / Kapatma Adımları</b></td><td style='{TD}'><ol style='margin:0;padding-left:18px'>{steps}</ol></td></tr>
+{ev_html}
+<tr><td style='{TD};background:#f4f6f9'><b>Hedef Kapatma Tarihi</b></td><td style='{TD}'><b>{due_date(prio, cfg):%d.%m.%Y}</b> ({sla_text(prio, cfg)})</td></tr>
+<tr><td style='{TD};background:#f4f6f9'><b>Referans</b></td><td style='{TD}'><a href='{c.url}'>{c.url}</a></td></tr>
+</table>""")
+
+    possible_note = ""
+    if any(f.status == "possible" for f in findings):
+        possible_note = ("<li>Durumu <b>“Olası”</b> olarak belirtilen kayıtlarda envanterdeki sürüm/update bilgisi "
+                         "zafiyeti kesinleştirmek için yeterli değildir. Bu sistemlerin güncel sürüm bilgisinin "
+                         "doğrulanarak iletilmesini rica ederiz.</li>")
+    contact = f"<br>{_esc(t['contact'])}" if t.get("contact") else ""
+    return f"""<html><body style='font-family:Calibri,Segoe UI,Arial,sans-serif;font-size:14px;color:#222;line-height:1.45'>
+<p>{_esc(t['greeting'].format(**fmt))}</p>
+<p>{_esc(t['intro'].format(**fmt))}</p>
+
+<h3 style='font-size:15px;color:#1f3864;margin:18px 0 6px'>Özet</h3>
 <table style='border-collapse:collapse;font-size:13px'>
-<tr style='background:#f0f0f0'><th style='border:1px solid #ddd;padding:6px'>Öncelik</th><th style='border:1px solid #ddd;padding:6px'>Varlık</th>
-<th style='border:1px solid #ddd;padding:6px'>Bileşen</th><th style='border:1px solid #ddd;padding:6px'>CVE</th>
-<th style='border:1px solid #ddd;padding:6px'>Durum</th><th style='border:1px solid #ddd;padding:6px'>Çözüm</th></tr>
-{''.join(rows)}
+<tr><th style='{TH}'>Öncelik</th><th style='{TH}'>Bulgu Sayısı</th><th style='{TH}'>Kapatma Süresi</th><th style='{TH}'>Hedef Tarih</th></tr>
+{summary_rows}
 </table>
-<p style='font-size:12px;color:#666'>"Olası" durumundaki bulgular sürüm/update bilgisinin eksik olması nedeniyle kesinleştirilememiştir;
-lütfen sistem üzerinde sürümü doğrulayınız. Ayrıntılı liste ekteki CSV dosyasındadır.</p>
-<p>{_esc(cfg.get('signature', 'Bilgi Güvenliği Ekibi'))}</p>
-<p style='font-size:11px;color:#999'>Bu e-posta cvescan tarafından {datetime.now():%d.%m.%Y %H:%M} tarihinde otomatik oluşturulmuştur.</p>
+
+<h3 style='font-size:15px;color:#1f3864;margin:22px 0 6px'>Zafiyetli Envanter Listesi</h3>
+<table style='border-collapse:collapse;font-size:12px;width:100%'>
+<tr>{inv_head}</tr>
+{''.join(inv_rows)}
+</table>
+<p style='font-size:12px;color:#555'>Aynı liste, ekteki CSV dosyasında Excel ile açılabilir biçimde de sunulmuştur.</p>
+
+<h3 style='font-size:15px;color:#1f3864;margin:22px 0 6px'>Zafiyet Detayları, Riskler ve Çözüm Önerileri</h3>
+{''.join(details)}
+
+<h3 style='font-size:15px;color:#1f3864;margin:22px 0 6px'>Sizden Beklenen Aksiyonlar</h3>
+<ol>
+<li>Yukarıdaki zafiyetlerin, belirtilen hedef tarihlere kadar güncelleme/yama uygulanarak giderilmesi,</li>
+<li>Yama hemen uygulanamıyorsa ilgili bölümde belirtilen geçici önlemlerin devreye alınması,</li>
+<li>Kapatma işleminin ardından güncel sürüm bilgisinin bu e-postaya yanıt olarak iletilmesi,</li>
+<li>Hedef tarihte kapatılamayacak zafiyetler için gerekçesiyle birlikte risk kabul / istisna talebinin iletilmesi.</li>
+{possible_note}
+</ol>
+
+<p>{_esc(t['closing'])}</p>
+<p>{_esc(t['regards'])}<br><b>{_esc(t['signature'])}</b>{contact}</p>
+<hr style='border:none;border-top:1px solid #ddd'>
+<p style='font-size:11px;color:#888'>{_esc(t['confidentiality'])}<br>
+Bu bildirim, {datetime.now():%d.%m.%Y %H:%M} tarihinde gerçekleştirilen otomatik tarama sonucunda hazırlanmış ve
+gönderim öncesinde Bilgi Güvenliği birimi tarafından onaylanmıştır.</p>
 </body></html>"""
 
 
-def render_text(team_name: str, findings: list[Finding]) -> str:
-    lines = [f"Merhaba {team_name},", "", "Sorumluluğunuzdaki sistemlerde tespit edilen zafiyetler:", ""]
-    for f in findings:
-        lines.append(f"- [{f.priority}] {f.asset.label()} ({f.asset.ip}) | {f.component.display()} | {f.cve.id} "
-                     f"CVSS {f.cve.cvss} | {STATUS_TR.get(f.status)} | Çözüm: {', '.join(f.fix) or 'üretici bülteni'}"
-                     f"{' | CISA KEV' if f.cve.kev else ''}")
+def render_text(team_name: str, findings: list[Finding], cfg: dict | None = None) -> str:
+    cfg = cfg or {}
+    t = mail_texts(cfg)
+    fmt = {"team": team_name, "org": cfg.get("organization", "Kurum")}
+    lines = [t["greeting"].format(**fmt), "", t["intro"].format(**fmt), "", "ZAFİYETLİ ENVANTER LİSTESİ", ""]
+    for i, f in enumerate(findings, 1):
+        lines.append(f"{i}. [{f.priority}] {f.asset.label()} ({f.asset.ip}) | {f.component.display()} | {f.cve.id} "
+                     f"CVSS {f.cve.cvss if f.cve.cvss is not None else '-'} | {STATUS_TR.get(f.status)} | "
+                     f"Hedef sürüm: {', '.join(f.fix) or 'üretici bülteni'} | Son tarih: "
+                     f"{due_date(f.priority, cfg):%d.%m.%Y}{' | CISA KEV' if f.cve.kev else ''}")
+    lines += ["", "Zafiyet detayları, risk değerlendirmesi ve çözüm adımları için e-postanın HTML görünümüne "
+              "bakınız.", "", t["closing"], "", t["regards"], t["signature"]]
     return "\n".join(lines)
 
 
@@ -211,7 +324,7 @@ def build_messages(findings: list[Finding], cfg: dict, state=None, force=False):
         if p1:
             msg["X-Priority"] = "1"
             msg["Importance"] = "High"
-        msg.set_content(render_text(name, fl))
+        msg.set_content(render_text(name, fl, cfg))
         msg.add_alternative(render_html(name, fl, cfg), subtype="html")
         msg.add_attachment(findings_csv(fl), maintype="text", subtype="csv",
                            filename=f"zafiyetler_{t}_{datetime.now():%Y%m%d}.csv")
@@ -219,26 +332,16 @@ def build_messages(findings: list[Finding], cfg: dict, state=None, force=False):
     return out
 
 
-def send(messages, cfg: dict, dry_run=True, out_dir: str | Path = "out", state=None):
-    smtp_cfg = cfg.get("smtp", {})
+def deliver(messages, cfg: dict) -> list[str]:
+    """E-postaları SMTP ile gönderir. Yalnızca onay akışından (outbox) çağrılır."""
     results = []
-    out = Path(out_dir) / "mails"
-    out.mkdir(parents=True, exist_ok=True)
     server = None
     try:
-        for team, msg, fl in messages:
-            fname = out / f"{datetime.now():%Y%m%d_%H%M%S}_{team}.eml"
-            fname.write_bytes(bytes(msg))
-            if dry_run:
-                results.append(f"[DRY-RUN] {team}: {msg['To']} <- {len(fl)} bulgu ({fname})")
-                continue
+        for team, msg in messages:
             if server is None:
-                server = _connect(smtp_cfg)
+                server = _connect(cfg.get("smtp", {}))
             server.send_message(msg)
-            results.append(f"[GÖNDERİLDİ] {team}: {msg['To']} <- {len(fl)} bulgu")
-            if state is not None:
-                for f in fl:
-                    state.mark(f, team)
+            results.append(f"[GÖNDERİLDİ] {team}: {msg['To']}")
     finally:
         if server is not None:
             try:

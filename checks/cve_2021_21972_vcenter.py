@@ -8,6 +8,7 @@ komut çalıştırılmaz.
 Yeni eklenti yazarken:
   * internetten bulunan PoC'yi okuyun, yalnızca TESPİT kısmını (sürüm/uç nokta/yanıt farkı)
     alın; payload, dosya yazma, komut çalıştırma içeren adımları ALMAYIN,
+  * sınıfa non_destructive = True ekleyin (bu bayrak yoksa eklenti çalıştırılmaz),
   * CHECKS listesine Check alt sınıfı örneği ekleyin,
   * run() -> CheckResult(True=doğrulandı / False=tespit edilmedi / None=belirsiz, kanıt).
 """
@@ -19,6 +20,7 @@ from cvescan.active import Check, CheckResult
 
 class VCenterUploadOva(Check):
     name = "vcenter-uploadova"
+    non_destructive = True  # yalnızca GET; gözden geçirildi
     cve_ids = ["CVE-2021-21972"]
 
     def run(self, target, finding):

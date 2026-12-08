@@ -1,13 +1,14 @@
 """Komut satırı arayüzü.
 
 Örnekler:
-  python -m cvescan scan -i envanter.csv -c config.yaml --days 7            # son 7 günün CVE'leri, mail dry-run
-  python -m cvescan scan -i envanter.csv -c config.yaml --since-last --send # son taramadan beri, mail gönder
+  python -m cvescan scan -i envanter.csv -c config.yaml --days 7            # son 7 gün; mailler onay kuyruğuna
+  python -m cvescan scan -i envanter.csv -c config.yaml --since-last --no-prompt   # cron: onay sorma, kuyrukta beklet
+  python -m cvescan outbox list|show|approve|reject [PARTI] -c config.yaml  # onay kuyruğu
   python -m cvescan scan -i envanter.csv -c config.yaml --mode product      # envanterdeki ürünlerin TÜM CVE'leri
   python -m cvescan scan ... --discover --active                            # canlı sürüm keşfi + PoC/şablon doğrulama
   python -m cvescan discover -i envanter.csv -c config.yaml -o guncel.csv   # sadece sürüm keşfi
   python -m cvescan inventory -i envanter.csv                               # CPE eşlemesini kontrol et
-  python -m cvescan test-mail -c config.yaml --team sistem --send
+  python -m cvescan test-mail -c config.yaml --team sistem
 """
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import active, config, discovery, enrich, inventory, matcher, notify, nvd, report
+from . import active, config, discovery, enrich, inventory, matcher, notify, nvd, outbox, report
 from .state import State
 
 log = logging.getLogger("cvescan")
@@ -170,10 +171,21 @@ def cmd_scan(args):
         msgs = notify.build_messages(findings, cfg, state=state, force=args.force)
         if not msgs:
             print("\nBildirilecek yeni bulgu yok (daha önce bildirilenler atlandı).")
-        for line in notify.send(msgs, cfg, dry_run=not args.send, out_dir=out_dir, state=state):
-            print(line)
-        if not args.send and msgs:
-            print("(Mailler gönderilmedi; .eml olarak kaydedildi. Göndermek için --send ekleyin.)")
+        else:
+            batch = outbox.create_batch(msgs, cfg, data_dir, report=paths["html"])
+            print(f"\n{len(msgs)} ekip için e-posta hazırlandı ve ONAY KUYRUĞUNA alındı (parti {batch['id']}).")
+            print(outbox.describe(batch, details=False))
+            interactive = sys.stdin.isatty() and not args.no_prompt
+            if interactive:
+                for line in outbox.interactive_review(batch, cfg, data_dir, state):
+                    print(line)
+            pending = [t for t, i in batch["teams"].items() if i["status"] == "pending"]
+            if pending:
+                print(f"\nOnay bekleyen e-postalar: {', '.join(pending)}")
+                print(f"  Önizleme : python -m cvescan outbox show {batch['id']} -c {args.config or 'config.yaml'}")
+                print(f"  Onayla   : python -m cvescan outbox approve {batch['id']} -c {args.config or 'config.yaml'}"
+                      " [--team EKIP]")
+                print(f"  Reddet   : python -m cvescan outbox reject {batch['id']} -c {args.config or 'config.yaml'}")
 
     if "_end" in meta and not args.nvd_file:
         state.set_meta("last_scan", meta["_end"])
@@ -199,12 +211,62 @@ def cmd_test_mail(args):
     if not tc:
         raise SystemExit(f"Ekip bulunamadı: {args.team}. Tanımlı ekipler: {', '.join(cfg['teams'])}")
     msg = EmailMessage()
-    msg["Subject"] = "[cvescan] Test e-postası"
+    msg["Subject"] = "[cvescan] SMTP test e-postası"
     msg["From"] = cfg["smtp"].get("from")
     msg["To"] = ", ".join(tc["emails"])
     msg.set_content(f"Bu bir test e-postasıdır. Ekip: {tc.get('name', args.team)}")
-    for line in notify.send([(args.team, msg, [])], cfg, dry_run=not args.send, out_dir=args.out):
+    print(f"Kime: {msg['To']}\nSMTP: {cfg['smtp'].get('host')}:{cfg['smtp'].get('port')}")
+    if input("Test e-postası gönderilsin mi? Onay için 'GÖNDER' yazın: ").strip().upper() not in ("GÖNDER", "GONDER"):
+        print("İptal edildi.")
+        return 0
+    for line in notify.deliver([(args.team, msg)], cfg):
         print(line)
+
+
+def _outbox_batch(args, cfg):
+    return outbox.load(Path(cfg["data_dir"]), args.batch)
+
+
+def cmd_outbox(args):
+    cfg, _ = _setup(args)
+    data_dir = Path(cfg["data_dir"])
+    if args.action == "list":
+        batches = outbox.list_batches(data_dir)
+        if not batches:
+            print("Kuyrukta parti yok.")
+        for b in batches:
+            st = ", ".join(f"{t}:{outbox.STATUS_TR.get(i['status'], i['status'])}" for t, i in b["teams"].items())
+            print(f"{b['id']}  {st}")
+        return 0
+    batch = _outbox_batch(args, cfg)
+    if args.action == "show":
+        print(outbox.describe(batch, args.team[0] if args.team else None))
+        return 0
+    if args.action == "reject":
+        for line in outbox.reject(batch, args.team, data_dir, args.reason or ""):
+            print(line)
+        return 0
+    # approve
+    if args.team:
+        for t in args.team:
+            print(outbox.describe(batch, t, details=True))
+    else:
+        print(outbox.describe(batch, details=False))
+    targets = [t for t, i in batch["teams"].items()
+               if (not args.team or t in args.team) and i["status"] in ("pending", "failed")]
+    if not targets:
+        print("Onay bekleyen e-posta yok.")
+        return 0
+    print(f"\nGönderilecek ekipler: {', '.join(targets)}")
+    if not args.yes:
+        ans = input("Bu e-postaların gönderimini onaylıyor musunuz? Onay için 'GÖNDER' yazın: ").strip().upper()
+        if ans not in ("GÖNDER", "GONDER"):
+            print("Onay verilmedi; e-postalar kuyrukta bekliyor.")
+            return 0
+    state = State(data_dir / "state.db")
+    for line in outbox.approve(batch, targets, cfg, data_dir, state):
+        print(line)
+    return 0
 
 
 def main(argv=None):
@@ -234,7 +296,8 @@ def main(argv=None):
     s.add_argument("--min-severity", choices=["LOW", "MEDIUM", "HIGH", "CRITICAL"])
     s.add_argument("--include-possible", action=argparse.BooleanOptionalAction, default=True,
                    help="'Olası' bulguları dahil et (varsayılan: evet)")
-    s.add_argument("--send", action="store_true", help="E-postaları gerçekten gönder (varsayılan: dry-run)")
+    s.add_argument("--no-prompt", action="store_true",
+                   help="Tarama sonunda onay sorma; e-postalar kuyrukta beklesin (cron için)")
     s.add_argument("--force", action="store_true", help="Daha önce bildirilen bulguları da gönder")
     s.add_argument("--no-mail", action="store_true", help="E-posta adımını atla")
     s.set_defaults(func=cmd_scan)
@@ -251,8 +314,16 @@ def main(argv=None):
     t = sub.add_parser("test-mail", help="SMTP ayarlarını test et")
     common(t, inv=False)
     t.add_argument("--team", required=True)
-    t.add_argument("--send", action="store_true")
     t.set_defaults(func=cmd_test_mail)
+
+    o = sub.add_parser("outbox", help="Onay kuyruğundaki e-postaları listele / önizle / onayla / reddet")
+    o.add_argument("action", choices=["list", "show", "approve", "reject"])
+    o.add_argument("batch", nargs="?", default="last", help="Parti kimliği (varsayılan: son bekleyen)")
+    o.add_argument("-c", "--config")
+    o.add_argument("--team", action="append", help="Yalnızca bu ekip(ler)")
+    o.add_argument("--yes", action="store_true", help="approve: 'GÖNDER' onay sorusunu atla (açık onay sayılır)")
+    o.add_argument("--reason", help="reject: ret gerekçesi")
+    o.set_defaults(func=cmd_outbox)
 
     args = p.parse_args(argv)
     return args.func(args) or 0

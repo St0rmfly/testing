@@ -1,6 +1,5 @@
 # cvescan yapılandırma örneği
 organization: "Örnek Kurum A.Ş."
-signature: "Bilgi Güvenliği / SOME Ekibi"
 data_dir: ".cvescan"            # bildirim geçmişi (sqlite) ve önbellek
 
 nvd:
@@ -18,6 +17,21 @@ smtp:
 notify:
   renotify_days: 14              # kapatılmayan bulgular için hatırlatma aralığı
   subject_prefix: "[Zafiyet Bildirimi]"
+  sla_days: {P1: 2, P2: 7, P3: 30, P4: 90}   # kapatma süreleri (gün) -> e-postadaki hedef tarihler
+
+# E-posta metinleri (boş bırakılanlar için kurumsal varsayılan metin kullanılır).
+# {team} ve {org} yer tutucuları kullanılabilir.
+mail:
+  greeting: "Sayın {team} Yetkilileri,"
+  intro: >-
+    {org} Bilgi Güvenliği birimi tarafından gerçekleştirilen periyodik zafiyet taraması sonucunda,
+    sorumluluğunuzda bulunan sistemlerde aşağıda ayrıntıları sunulan güvenlik zafiyetleri tespit edilmiştir.
+    Kurumumuz bilgi güvenliği politikaları gereği, söz konusu zafiyetlerin belirtilen hedef tarihlere kadar
+    giderilmesini ve sonucun tarafımıza bildirilmesini rica ederiz.
+  closing: "Bilgilerinize sunar, desteğiniz için teşekkür ederiz."
+  regards: "Saygılarımızla,"
+  signature: "Bilgi Güvenliği / SOME Birimi"
+  contact: "Dahili: 1234 · some@kurum.local"
 
 # Ekipler: envanterdeki 'team' sütunu bu anahtarlardan biri olabilir
 teams:
@@ -70,6 +84,9 @@ priority:
   epss_high: 0.1
 
 # Aktif keşif / doğrulama (--discover / --active). Yalnızca bu ağlardaki hedefler test edilir.
+# Doğrulama SADECE iki yolla yapılır: nuclei CVE şablonları (intrusive/dos/fuzz/bruteforce etiketli,
+# code/headless/javascript protokollü şablonlar çalıştırılmaz) ve checks/ altındaki
+# non_destructive = True beyanlı, yalnızca kontrol yapan PoC eklentileri.
 active:
   allowed_networks: ["10.0.0.0/8"]
   allowed_hosts: []

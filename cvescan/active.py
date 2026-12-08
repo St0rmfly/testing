@@ -56,9 +56,15 @@ class CheckResult:
 
 
 class Check:
-    """Kontrol eklentisi temel sınıfı. checks/*.py dosyalarında CHECKS = [MyCheck()] tanımlayın."""
+    """Kontrol eklentisi temel sınıfı. checks/*.py dosyalarında CHECKS = [MyCheck()] tanımlayın.
+
+    Yalnızca non_destructive = True olarak işaretlenmiş eklentiler çalıştırılır. Bu bayrak,
+    eklentinin gözden geçirildiğini ve yalnızca tespit yaptığını (payload, dosya yazma,
+    komut çalıştırma, servis kesintisi YOK) beyan eder.
+    """
     cve_ids: list[str] = []
     name = "check"
+    non_destructive = False
 
     def applies(self, finding: Finding) -> bool:
         return finding.cve.id in self.cve_ids
@@ -78,10 +84,42 @@ def load_plugins(directory: str | Path | None) -> list[Check]:
         mod = importlib.util.module_from_spec(spec)
         try:
             spec.loader.exec_module(mod)  # type: ignore[union-attr]
-            checks.extend(getattr(mod, "CHECKS", []))
+            for c in getattr(mod, "CHECKS", []):
+                if getattr(c, "non_destructive", False) is True:
+                    checks.append(c)
+                else:
+                    log.warning("Eklenti atlandı (%s / %s): non_destructive = True beyan edilmemiş; "
+                                "yalnızca tespit yapan kontroller çalıştırılır", f.name, getattr(c, "name", "?"))
         except Exception as e:  # noqa: BLE001
             log.warning("Kontrol eklentisi yüklenemedi %s: %s", f, e)
     return checks
+
+
+# Bu etiketlere sahip nuclei şablonları çalıştırılmaz (istismar/servis etkisi riski)
+UNSAFE_TAGS = {"intrusive", "dos", "fuzz", "fuzzing", "bruteforce", "brute-force", "rce-exploit", "default-login"}
+# Şablon içinde bu protokoller varsa çalıştırılmaz (yerel kod çalıştırma / tarayıcı otomasyonu)
+UNSAFE_PROTOCOLS = ("\ncode:", "\nheadless:", "\njavascript:")
+
+
+def template_is_safe(path: Path) -> tuple[bool, str]:
+    """nuclei şablonunun yalnızca tespit amaçlı olup olmadığını kontrol eder."""
+    try:
+        text = path.read_text("utf-8", errors="replace")
+    except OSError as e:
+        return False, str(e)
+    tags = set()
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("tags:"):
+            tags = {t.strip().lower() for t in s[5:].split(",") if t.strip()}
+            break
+    bad = tags & UNSAFE_TAGS
+    if bad:
+        return False, "müdahaleci etiket: " + ", ".join(sorted(bad))
+    for proto in UNSAFE_PROTOCOLS:
+        if proto in "\n" + text:
+            return False, f"izin verilmeyen protokol: {proto.strip()}"
+    return True, ""
 
 
 class Nuclei:
@@ -89,6 +127,8 @@ class Nuclei:
         self.bin = shutil.which(binary) or (binary if Path(binary).exists() else None)
         self.templates_dir = Path(templates_dir).expanduser() if templates_dir else Path.home() / "nuclei-templates"
         self.extra = extra_args or ["-rl", "20", "-timeout", "10"]
+        # nuclei tarafında da müdahaleci şablonları dışla (çift güvence)
+        self.extra = [*self.extra, "-etags", ",".join(sorted(UNSAFE_TAGS))]
         self.timeout = timeout
         self._index: dict[str, Path] | None = None
 
@@ -108,6 +148,9 @@ class Nuclei:
         return self._index.get(cve_id.upper())
 
     def run(self, template: Path, target: str) -> CheckResult:
+        ok, why = template_is_safe(template)
+        if not ok:
+            return CheckResult(None, f"nuclei {template.stem} çalıştırılmadı ({why})")
         cmd = [self.bin, "-t", str(template), "-u", target, "-jsonl", "-silent", "-nc", "-duc", *self.extra]
         log.info("nuclei: %s -> %s", template.name, target)
         try:
